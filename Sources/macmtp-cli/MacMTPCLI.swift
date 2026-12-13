@@ -385,7 +385,7 @@ struct MacMTPCLI {
 
     // MARK: Helpers
 
-    static let version = "0.2.0 (2026-12-09)"
+    static let version = "0.3.0 (2026-12-12)"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }

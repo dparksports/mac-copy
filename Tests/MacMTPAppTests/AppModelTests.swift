@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 
 import MTPKit
 import SupportKit
@@ -121,6 +123,91 @@ import TransferKit
     /// The scan runs on its own task; this waits for the plan to appear.
     private func eventuallyPlan(_ model: AppModel) async -> AppModel.ImportPlan? {
         await eventually { model.importPlan }
+    }
+
+    // MARK: Dragging out to Finder
+
+    /// Opens DCIM/Camera, as a person who is about to drag a photo out would have.
+    private func openCamera(_ model: AppModel) async throws {
+        await model.open(try #require(model.entries.first { $0.name == "DCIM" }))
+        await model.open(try #require(model.entries.first { $0.name == "Camera" }))
+    }
+
+    /// Calls the promise write the way Finder does at drop time, and waits for the answer.
+    private func writePromise(_ dragger: FilePromiseDragger, _ provider: NSFilePromiseProvider, to url: URL) async -> Error? {
+        await withCheckedContinuation { continuation in
+            dragger.filePromiseProvider(provider, writePromiseTo: url) {
+                continuation.resume(returning: $0)
+            }
+        }
+    }
+
+    @Test func aDraggedFileLandsWhereThePromiseWasDropped() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        let photo = try #require(model.entries.first { $0.name == "IMG_0001.jpg" })
+        model.selection = [photo.handle]
+
+        let dragger = FilePromiseDragger(model: model)
+        let provider = dragger.promiseProvider(for: photo)
+        #expect(UTType(provider.fileType)?.conforms(to: .image) == true)
+        #expect(dragger.filePromiseProvider(provider, fileNameForType: provider.fileType) == "IMG_0001.jpg")
+
+        let destination = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let promised = destination.appendingPathComponent("IMG_0001.jpg")
+        let error = await writePromise(dragger, provider, to: promised)
+        #expect(error == nil)
+        #expect(try Data(contentsOf: promised) == phone.data(atPath: "DCIM/Camera/IMG_0001.jpg"))
+        // The copy went through the queue, so the panel shows it as finished.
+        let finished = await eventually { model.queueItems.first?.state.finishedMessage != nil }
+        #expect(finished)
+    }
+
+    @Test func severalDraggedFilesLandTogether() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        let photos = try #require(model.entries.filter { $0.name == "IMG_0001.jpg" || $0.name == "IMG_0002.jpg" })
+        #expect(photos.count == 2)
+        model.selection = Set(photos.map(\.handle))
+
+        let dragger = FilePromiseDragger(model: model)
+        let destination = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        for photo in photos {
+            let error = await writePromise(dragger, dragger.promiseProvider(for: photo), to: destination.appendingPathComponent(photo.name))
+            #expect(error == nil)
+            #expect(try Data(contentsOf: destination.appendingPathComponent(photo.name)) == phone.data(atPath: "DCIM/Camera/\(photo.name)"))
+        }
+    }
+
+    @Test func onlyFilesComeAlongOnADrag() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+
+        // DCIM only holds folders; selecting all of them still carries nothing on a drag.
+        await model.open(try #require(model.entries.first { $0.name == "DCIM" }))
+        #expect(!model.entries.isEmpty)
+        model.selection = Set(model.entries.map(\.handle))
+        #expect(FilePromiseDragger.draggableEntries(model.entries, selection: model.selection).isEmpty)
+
+        // Download holds only files; selecting all of them carries all of them.
+        await model.popTo(0)
+        await model.open(try #require(model.entries.first { $0.name == "Download" }))
+        model.selection = Set(model.entries.map(\.handle))
+        #expect(model.entries.count == 3)
+        #expect(FilePromiseDragger.draggableEntries(model.entries, selection: model.selection).count == 3)
     }
 }
 

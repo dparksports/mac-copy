@@ -29,6 +29,9 @@ public final class AppModel {
     public private(set) var importNote: String?
     public var showingDiagnostics = false
     public var dropTargeted = false
+    /// Set while a drag out of the window to Finder is under way, so the window's own
+    /// drop-for-uploading doesn't mistake that drop for files coming in.
+    public var isDraggingOut = false
     public private(set) var diagnosticsSavedTo: URL?
     public private(set) var loginEnabled = false
 
@@ -83,7 +86,7 @@ public final class AppModel {
         let number = info?["CFBundleShortVersionString"] as? String
         let date = info?["CFBundleVersion"] as? String
         guard Bundle.main.bundleURL.pathExtension == "app", let number, !number.isEmpty else {
-            return "0.2.0 (2026-12-09)"
+            return "0.3.0 (2026-12-12)"
         }
         return date.map { "\(number) (\($0))" } ?? number
     }()
@@ -308,6 +311,38 @@ public final class AppModel {
             }
         }
         await queue.add(transfers)
+    }
+
+    /// Downloads one file to where its file promise was dropped, and returns once the copy has
+    /// settled. This is what dragging a file out of the window to Finder calls: Finder names the
+    /// folder only when the files land on it. The queue runs the copy like any other download,
+    /// so it shows in the transfers panel and can be paused, cancelled or retried there.
+    public func downloadForDrag(_ object: PhoneObject, in folderPath: [String], to destination: URL) async throws -> URL {
+        let transfer = Transfer.download(object, in: folderPath, to: destination)
+        await queue.add([transfer])
+        let deadline = Date().addingTimeInterval(3600)
+        var finalState: TransferState?
+        while Date() < deadline {
+            let items = await queue.items
+            guard let item = items.first(where: { $0.id == transfer.id }) else { break }
+            if item.state.isSettled {
+                finalState = item.state
+                break
+            }
+            if case .paused(let reason) = item.state {
+                // Finder shouldn't wait forever on a promise the queue has parked; the entry
+                // stays in the transfers panel to be resumed by hand.
+                throw TransferFailure.rejected("The copy is paused in Transfers: \(reason.message)")
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        if let landed = finalState?.landedAt { return landed }
+        switch finalState {
+        case .finished: return destination
+        case .failed(let failure): throw failure
+        case .cancelled: throw TransferFailure.rejected("The copy was cancelled.")
+        default: throw TransferFailure.failed("The copy never finished.")
+        }
     }
 
     /// Uploads files into the folder on screen.

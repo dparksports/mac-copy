@@ -52,13 +52,17 @@ struct AppWindow: View {
             Browser(model: model)
                 .overlay(dropHighlight)
                 .dropDestination(for: URL.self) { urls, _ in
+                    guard !model.isDraggingOut else { return false }
                     Task { await model.upload(urls) }
                     return !urls.isEmpty
                 } isTargeted: { targeted in
-                    model.dropTargeted = targeted && model.session != nil
+                    model.dropTargeted = targeted && model.session != nil && !model.isDraggingOut
                 }
+            // A plain stack child rather than safeAreaInset(edge: .bottom): the browser's List
+            // is AppKit-backed, and on macOS its scroll view doesn't reliably follow the frame
+            // change when a safe-area inset appears, so list rows kept drawing under the panel.
+            TransferPanel(model: model)
         }
-        .safeAreaInset(edge: .bottom) { TransferPanel(model: model) }
         .sheet(item: Binding(
             get: { model.importPlan },
             set: { if $0 == nil { model.cancelImport() } }
@@ -270,6 +274,7 @@ struct Browser: View {
             }
         }
         .listStyle(.inset)
+        .background(FileDragSource(model: model))
         .contextMenu(forSelectionType: UInt32.self) { _ in
             Button("Download…") { Task { await model.downloadViaPanel() } }
             Divider()

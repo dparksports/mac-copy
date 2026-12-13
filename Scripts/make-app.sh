@@ -18,8 +18,8 @@ APP_NAME="MacMTP"
 # "macmtp" would share a folder on a case-insensitive disk. See the note in Package.swift.
 PRODUCT="${APP_NAME}App"
 BUNDLE_ID="com.dparksports.macmtp"
-VERSION="0.2.0"
-BUILD_DATE="2026-12-09"   # set when a release is cut; shown as the build number, and by the app
+VERSION="0.3.0"
+BUILD_DATE="2026-12-12"   # set when a release is cut; shown as the build number, and by the app
 OUT_DIR="${1:-.}"
 
 # The icon is committed, so this only draws it again if it has been thrown away.

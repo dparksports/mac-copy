@@ -36,6 +36,10 @@ phone: a session opens, both of its storages are listed, `DCIM/Camera` browses, 
 comes across intact with its date preserved, a small file pushed to the phone reads back
 byte-for-byte the same and is removed again, and unplugging it is noticed while it happens.
 
+Selected files can also be dragged out of the window straight into Finder or the desktop, as
+file promises: Finder names the folder when the files are dropped, and the copies run through
+the queue like any download. Folders can't be dragged out yet.
+
 Everything else is tested against the simulated phone, not against hardware. **Other phone
 models are unverified.**
 
@@ -46,8 +50,6 @@ Not in this release:
   approval to sign.
 - **Adding imported photos to the Photos library** is written and compiles, but has never
   been run.
-- **Dragging a file from the app to Finder.** Files come off the phone through the Download
-  button and its folder chooser; they can't be dragged out of the window yet.
 - **The app's windows** have been built and launched, but have not yet had a hands-on review.
 
 Releases are marked pre-release until more than one phone has been tried.
