@@ -71,6 +71,12 @@ struct AppWindow: View {
             get: { model.showingDiagnostics },
             set: { model.showingDiagnostics = $0 }
         )) { DiagnosticsSheet(model: model) }
+        .sheet(item: Binding(
+            get: { model.choosingFolderFor },
+            set: { if $0 == nil { model.cancelFolderPicker() } }
+        )) { category in
+            ChooseFolderSheet(model: model, category: category)
+        }
     }
 
     @ViewBuilder private var dropHighlight: some View {
@@ -221,6 +227,20 @@ struct Browser: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
+                Picker("Browse", selection: Binding(
+                    get: { model.browseMode },
+                    set: { model.browseMode = $0 }
+                )) {
+                    ForEach(BrowseMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!model.diagnosis.isReady)
+                .help("Photos & files shows the folders people usually want. All folders browses the whole phone.")
+
                 Button {
                     Task { await model.goUp() }
                 } label: {
@@ -260,16 +280,28 @@ struct Browser: View {
 
             Divider()
 
-            if model.entries.isEmpty && !model.isListing && model.listingError == nil {
+            if listingIsEmpty && !model.isListing && model.listingError == nil {
                 ContentUnavailableView(
                     "Nothing here",
                     systemImage: "folder",
-                    description: Text(model.diagnosis.isReady ? "This folder is empty." : "Connect a phone to see its files.")
+                    description: Text(emptyDescription)
                 )
             } else {
                 fileList
             }
         }
+    }
+
+    private var listingIsEmpty: Bool {
+        model.showingPlaces ? model.places.isEmpty : model.entries.isEmpty
+    }
+
+    private var emptyDescription: String {
+        if !model.diagnosis.isReady { return "Connect a phone to see its files." }
+        if model.showingPlaces {
+            return "This phone doesn't share the usual folders. Switch to All folders to browse everything."
+        }
+        return "This folder is empty."
     }
 
     private var breadcrumb: some View {
@@ -293,21 +325,29 @@ struct Browser: View {
             get: { model.selection },
             set: { model.selection = $0 }
         )) {
-            ForEach(model.entries) { entry in
-                fileRow(entry)
+            if model.showingPlaces {
+                ForEach(model.places) { place in
+                    PlaceRow(model: model, place: place)
+                }
+            } else {
+                ForEach(model.entries) { entry in
+                    fileRow(entry)
+                }
             }
         }
         .listStyle(.inset)
         .background(FileDragSource(model: model))
         .contextMenu(forSelectionType: UInt32.self) { handles in
-            let chosen = model.entries.filter { handles.contains($0.handle) }
-            Button(AppModel.saveMenuTitle(count: chosen.count, firstName: chosen.first?.name)) {
-                Task { await model.downloadViaPanel() }
+            if !model.showingPlaces {
+                let chosen = model.entries.filter { handles.contains($0.handle) }
+                Button(AppModel.saveMenuTitle(count: chosen.count, firstName: chosen.first?.name)) {
+                    Task { await model.downloadViaPanel() }
+                }
+                Divider()
             }
-            Divider()
             Button("Refresh") { Task { await model.refresh() } }
         } primaryAction: { handles in
-            if let handle = handles.first, let entry = model.entries.first(where: { $0.handle == handle }) {
+            if !model.showingPlaces, let handle = handles.first, let entry = model.entries.first(where: { $0.handle == handle }) {
                 Task { await model.open(entry) }
             }
         }
@@ -325,6 +365,99 @@ struct Browser: View {
             .onTapGesture(count: 2) {
                 Task { await model.open(entry) }
             }
+    }
+}
+
+/// One friendly destination of simple mode: Photos, Downloads and friends.
+struct PlaceRow: View {
+    var model: AppModel
+    let place: PhonePlace
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: place.icon)
+                .font(.system(size: 16))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(place.name).font(.system(size: 14, weight: .medium))
+                Text(place.subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Task { await model.openPlace(place) }
+        }
+        .contextMenu {
+            Button("Open") { Task { await model.openPlace(place) } }
+            Button("Save Everything in “\(place.name)”…") {
+                Task { await model.downloadPlaceViaPanel(place) }
+            }
+            Divider()
+            Button("Choose folder…") { Task { await model.beginFolderPicker(for: place.category) } }
+        }
+    }
+}
+
+/// Picks a folder on the phone for a place to point at: the phone's own folders, browsed from
+/// the storage's root, not an NSOpenPanel.
+struct ChooseFolderSheet: View {
+    var model: AppModel
+    let category: PlaceCategory
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Choose a folder for \(category.name)", systemImage: category.icon)
+                .font(.headline)
+            HStack(spacing: 2) {
+                Button {
+                    Task { await model.pickerGoUp() }
+                } label: {
+                    Image(systemName: "chevron.up")
+                }
+                .disabled(model.pickerRoute.isEmpty)
+                ForEach(Array(model.pickerRoute.enumerated()), id: \.offset) { index, name in
+                    Text("›").foregroundStyle(.tertiary)
+                    Text(name).font(.callout)
+                }
+                if model.pickerRoute.isEmpty {
+                    Text("Phone").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            List(model.pickerFolders) { folder in
+                Button {
+                    Task { await model.pickerEnter(folder) }
+                } label: {
+                    Label(folder.name, systemImage: "folder")
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .listStyle(.inset)
+            .frame(minHeight: 200)
+            HStack {
+                Button("Reset to default") { model.resetPlaceRoute(for: category) }
+                Spacer()
+                Button("Cancel") { model.cancelFolderPicker() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Choose This Folder") {
+                    Task { await model.choosePickerFolder() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.pickerRoute.isEmpty)
+            }
+            if model.pickerRoute.isEmpty {
+                Text("Go into a folder first — a place can't point at the phone's root.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(20)
+        .frame(width: 420, height: 360)
     }
 }
 

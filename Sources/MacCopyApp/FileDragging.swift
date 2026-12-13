@@ -161,7 +161,7 @@ final class FilePromiseDragger: NSObject, NSFilePromiseProviderDelegate {
         }
         Task { @MainActor in
             do {
-                _ = try await self.model.downloadForDrag(entry, in: self.model.path.map(\.name), to: url)
+                _ = try await self.model.downloadForDrag(entry, in: self.model.currentFolderRoute, to: url)
                 completionHandler(nil)
             } catch {
                 completionHandler(error)

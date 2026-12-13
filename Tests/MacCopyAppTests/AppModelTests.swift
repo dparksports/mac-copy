@@ -18,12 +18,15 @@ import TransferKit
     ) -> AppModel {
         let source = ScriptedDeviceSource(devices: [.pretendPhone(registryID: 40)], delivery: .immediate)
         let opening = PhoneConnector.Opening(transport: { _ in phone.makeTransport() as any MTPTransport })
-        return AppModel(
+        let model = AppModel(
             monitor: source,
             opening: opening,
             photoIndexStore: photoIndexStore ?? PhotoIndexStore(fileURL: makeTemporaryDirectory().appendingPathComponent("photos.json")),
             log: log
         )
+        // Most tests drive the full folder tree; simple mode has tests of its own.
+        model.browseMode = .advanced
+        return model
     }
 
     private func waitConnected(_ model: AppModel) async -> Bool {
@@ -230,6 +233,91 @@ import TransferKit
         #expect(AppModel.saveMenuTitle(count: 1, firstName: "IMG_0001.jpg") == "Save “IMG_0001.jpg” to Folder…")
         #expect(AppModel.saveMenuTitle(count: 3, firstName: nil) == "Save 3 Files to Folder…")
         #expect(AppModel.saveMenuTitle(count: 0, firstName: nil) == "Save Everything in This Folder…")
+    }
+
+    // MARK: Simple mode: places
+
+    @Test func simpleModeOffersThePlacesThisPhoneHas() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.browseMode = .simple
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await eventually { !model.places.isEmpty }
+
+        // The simulated phone has DCIM/Camera, Pictures/Screenshots, Download and Music —
+        // but no Documents or Movies, so those places are not offered.
+        #expect(Set(model.places.map(\.name)) == ["Photos", "Screenshots", "Downloads", "Music"])
+        #expect(model.showingPlaces)
+
+        let photos = try #require(model.places.first { $0.name == "Photos" })
+        #expect(photos.route == ["DCIM", "Camera"])
+        await model.openPlace(photos)
+        #expect(model.currentFolderRoute == ["DCIM", "Camera"])
+        #expect(!model.showingPlaces)
+        #expect(model.entries.count == 11)    // the camera roll
+        #expect(model.breadcrumb == ["Internal shared storage", "Photos"])
+
+        // Back to the places screen, then into all folders.
+        await model.goUp()
+        #expect(model.showingPlaces)
+        model.browseMode = .advanced
+        await eventually { model.entries.first { $0.name == "DCIM" } }
+        #expect(!model.showingPlaces)
+        #expect(Set(model.entries.map(\.name)) == ["DCIM", "Download", "Music", "Pictures"])
+    }
+
+    @Test func aDownloadFromAPlaceKeepsThePhonesOwnPaths() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.browseMode = .simple
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await eventually { !model.places.isEmpty }
+
+        let photos = try #require(model.places.first { $0.name == "Photos" })
+        await model.openPlace(photos)
+        let photo = try #require(model.entries.first { $0.name == "IMG_0001.jpg" })
+        model.selection = [photo.handle]
+
+        let destination = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        await model.downloadSelection(to: destination)
+        _ = await model.waitUntilTransfersFinish()
+        // A selected file lands by its own name (whole-folder downloads keep the phone's
+        // layout), and its bytes match what the phone has.
+        let landed = destination.appendingPathComponent("IMG_0001.jpg")
+        #expect(FileManager.default.fileExists(atPath: landed.path))
+        #expect((try? Data(contentsOf: landed)) == phone.data(atPath: "DCIM/Camera/IMG_0001.jpg"))
+    }
+
+    @Test func aPlaceCanBePointedAtAnotherFolder() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.browseMode = .simple
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await eventually { !model.places.isEmpty }
+        defer { model.resetAllPlaceRoutes() }
+
+        await model.beginFolderPicker(for: .downloads)
+        #expect(model.choosingFolderFor == .downloads)
+        #expect(model.pickerRoute.isEmpty)
+        #expect(Set(model.pickerFolders.map(\.name)) == ["DCIM", "Download", "Music", "Pictures"])
+
+        await model.pickerEnter(try #require(model.pickerFolders.first { $0.name == "DCIM" }))
+        await model.pickerEnter(try #require(model.pickerFolders.first { $0.name == "Camera" }))
+        await model.choosePickerFolder()
+        let repointed = await eventually {
+            model.places.first { $0.name == "Downloads" && $0.route == ["DCIM", "Camera"] }
+        }
+        #expect(repointed != nil)
+
+        model.resetPlaceRoute(for: .downloads)
+        let restored = await eventually {
+            model.places.first { $0.name == "Downloads" && $0.route == ["Download"] }
+        }
+        #expect(restored != nil)
     }
 }
 

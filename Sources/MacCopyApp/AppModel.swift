@@ -40,8 +40,10 @@ public final class AppModel {
 
     public private(set) var storages: [PhoneStorage] = []
     public var selectedStorage: UInt32?
-    /// The folders gone into, from the storage's root. Empty means the root itself.
-    public private(set) var path: [PhoneObject] = []
+    /// The folders gone into, from the storage's root down to the one on screen. Each entry
+    /// carries its own route, so a place called "Photos" can mean "DCIM/Camera".
+    public private(set) var path: [PathEntry] = []
+    /// The files and folders of the listing on screen — never the places of simple mode.
     public private(set) var entries: [PhoneObject] = []
     public private(set) var isListing = false
     public private(set) var listingError: String?
@@ -49,6 +51,55 @@ public final class AppModel {
         // Every way the selection changes ends here, so the pictures for the drag cards are
         // quietly readied as soon as files are picked.
         didSet { prefetchSelectionThumbnails() }
+    }
+
+    // MARK: Places
+
+    /// Simple mode leads with places (Photos, Downloads…); advanced mode lists every folder.
+    public var browseMode: BrowseMode {
+        didSet {
+            guard browseMode != oldValue else { return }
+            defaults.set(browseMode.rawValue, forKey: "browseMode")
+            path = []
+            places = []
+            selection = []
+            Task { await refresh() }
+        }
+    }
+    /// The places offered in simple mode, resolved against what the phone actually shares.
+    public private(set) var places: [PhonePlace] = []
+    /// The category whose choose-folder sheet is on screen, if any.
+    public private(set) var choosingFolderFor: PlaceCategory?
+    /// The folder the choose-folder sheet is showing, as a route from the storage's root.
+    public private(set) var pickerRoute: [String] = []
+    /// The folders the choose-folder sheet is listing.
+    public private(set) var pickerFolders: [PhoneObject] = []
+    private let placeCatalog = PlaceCatalog()
+
+    /// Whether the screen is showing the places of simple mode.
+    public var showingPlaces: Bool {
+        browseMode == .simple && path.isEmpty
+    }
+
+    /// What the browser lists: places in simple mode's top level, files and folders otherwise.
+    public var browserEntries: [BrowserEntry] {
+        showingPlaces ? places.map(BrowserEntry.place) : entries.map(BrowserEntry.file)
+    }
+
+    /// The folder's chain of names from the storage's root: where transfers come from and go.
+    public var currentFolderRoute: [String] {
+        path.last?.route ?? []
+    }
+
+    /// A stable label for the attached phone, so place choices are remembered per phone.
+    private var phoneLabel: String {
+        let device = link.device
+        return PhotoIndex.phoneLabel(
+            vendorID: device?.vendorID ?? 0,
+            productID: device?.productID ?? 0,
+            model: session?.info.model ?? "",
+            serial: device?.serial ?? session?.info.serialNumber ?? ""
+        )
     }
 
     // MARK: Transfers
@@ -133,21 +184,26 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.12.1"
+            return "2026.12.12.2"
         }
         return number
     }()
+
+    private let defaults: UserDefaults
 
     public init(
         monitor: any DeviceWatching = USBMonitor(),
         opening: PhoneConnector.Opening = .iokit,
         photoIndexStore: PhotoIndexStore = .standard(),
+        defaults: UserDefaults = .standard,
         log: DiagnosticsLog = .shared
     ) {
         self.log = log
         self.photoIndexStore = photoIndexStore
+        self.defaults = defaults
         self.queue = TransferQueue(log: log)
         self.connector = PhoneConnector(monitor: monitor, opening: opening, log: log)
+        browseMode = BrowseMode(rawValue: defaults.string(forKey: "browseMode") ?? "") ?? .simple
     }
 
     public func setLoginItem(_ wanted: Bool) {
@@ -236,6 +292,7 @@ public final class AppModel {
         storages = []
         selectedStorage = nil
         path = []
+        places = []
         entries = []
         selection = []
         listingError = nil
@@ -266,11 +323,16 @@ public final class AppModel {
 
     // MARK: Browsing
 
-    /// Re-reads the folder on screen.
+    /// Re-reads what's on screen: the places of simple mode's top level, or the folder listing.
     public func refresh() async {
         guard let session else { return }
         isListing = true
         defer { isListing = false }
+        if browseMode == .simple && path.isEmpty {
+            await resolvePlaces()
+            updateDiagnosis()
+            return
+        }
         do {
             let folder = try await folder(at: path)
             entries = try await session.list(storage: folder.storageID, parent: folder.handle).sorted(by: Self.comesBefore)
@@ -283,20 +345,51 @@ public final class AppModel {
         updateDiagnosis()
     }
 
+    /// Works out which places this phone offers. A category's folder is the one the person
+    /// chose, if it's still there; otherwise the first default folder that exists. Categories
+    /// with nothing on the phone are simply not offered.
+    private func resolvePlaces() async {
+        guard let session else { return }
+        var resolved: [PhonePlace] = []
+        let storage = selectedStorage ?? PhoneStorage.primary
+        for category in PlaceCategory.allCases {
+            var candidates = placeCatalog.route(for: category, phone: phoneLabel).flatMap { [$0] } ?? []
+            candidates += category.defaultCandidates
+            for route in candidates {
+                guard let object = try? await session.object(atPath: route.joined(separator: "/"), storage: storage),
+                      object.isDirectory else { continue }
+                resolved.append(PhonePlace(category: category, name: category.name, subtitle: category.subtitle, icon: category.icon, route: route, object: object))
+                break
+            }
+        }
+        places = resolved
+    }
+
     /// The folder on screen, or the root of the chosen storage when the app is at the top.
-    private func folder(at route: [PhoneObject]) async throws -> PhoneObject {
+    private func folder(at route: [PathEntry]) async throws -> PhoneObject {
         guard let session else { throw MTPError.notConnected }
         let storage = selectedStorage ?? PhoneStorage.primary
         guard let last = route.last else {
             return try await session.ensureFolder(atPath: "", storage: storage)
         }
-        return last
+        return last.object
     }
 
-    /// Goes into a folder on screen.
+    /// Goes into a folder shown on screen.
     public func open(_ entry: PhoneObject) async {
         guard entry.isDirectory else { return }
-        path.append(entry)
+        path.append(PathEntry(
+            object: entry,
+            route: currentFolderRoute + [entry.name],
+            displayName: entry.name
+        ))
+        selection = []
+        await refresh()
+    }
+
+    /// Opens one of the simple-mode places, such as Photos.
+    public func openPlace(_ place: PhonePlace) async {
+        path = [PathEntry(object: place.object, route: place.route, displayName: place.name)]
         selection = []
         await refresh()
     }
@@ -308,7 +401,7 @@ public final class AppModel {
         await refresh()
     }
 
-    /// Jumps to a level along the current path; 0 is the storage's root.
+    /// Jumps to a level along the current path; 0 is the storage's root, or the places screen.
     public func popTo(_ index: Int) async {
         guard index <= path.count else { return }
         path = Array(path.prefix(index))
@@ -324,10 +417,76 @@ public final class AppModel {
         await refresh()
     }
 
-    /// Names for the breadcrumb, starting with the storage's own name.
+    /// Points a place at a different folder on the phone, remembers the choice for this phone,
+    /// and refreshes the places on screen.
+    public func setPlaceRoute(for category: PlaceCategory, object: PhoneObject, route: [String]) {
+        placeCatalog.setRoute(route, for: category, phone: phoneLabel)
+        choosingFolderFor = nil
+        Task { await refresh() }
+    }
+
+    /// Forgets the chosen folder for a category, returning the place to its default.
+    public func resetPlaceRoute(for category: PlaceCategory) {
+        placeCatalog.clearRoute(for: category, phone: phoneLabel)
+        choosingFolderFor = nil
+        Task { await refresh() }
+    }
+
+    /// Forgets every chosen folder for this phone.
+    public func resetAllPlaceRoutes() {
+        placeCatalog.clearAll(phone: phoneLabel)
+        Task { await refresh() }
+    }
+
+    /// Opens the choose-folder sheet for a category, listing the phone's folders from the root.
+    public func beginFolderPicker(for category: PlaceCategory) async {
+        choosingFolderFor = category
+        pickerRoute = []
+        await refreshPickerFolders()
+    }
+
+    public func cancelFolderPicker() {
+        choosingFolderFor = nil
+    }
+
+    /// Goes up a level inside the choose-folder sheet.
+    public func pickerGoUp() async {
+        guard !pickerRoute.isEmpty else { return }
+        pickerRoute.removeLast()
+        await refreshPickerFolders()
+    }
+
+    /// Goes into a folder inside the choose-folder sheet.
+    public func pickerEnter(_ folder: PhoneObject) async {
+        pickerRoute.append(folder.name)
+        await refreshPickerFolders()
+    }
+
+    /// Chooses the folder the picker is showing for the category being configured.
+    public func choosePickerFolder() async {
+        guard let category = choosingFolderFor, !pickerRoute.isEmpty, let session else { return }
+        let object = try? await session.object(atPath: pickerRoute.joined(separator: "/"), storage: selectedStorage ?? PhoneStorage.primary)
+        guard let object else { return }
+        setPlaceRoute(for: category, object: object, route: pickerRoute)
+    }
+
+    private func refreshPickerFolders() async {
+        guard let session else { return }
+        do {
+            let folder = try await session.ensureFolder(atPath: pickerRoute.joined(separator: "/"), storage: selectedStorage ?? PhoneStorage.primary)
+            pickerFolders = try await session.list(storage: folder.storageID, parent: folder.handle)
+                .filter { $0.isDirectory }
+                .sorted(by: Self.comesBefore)
+        } catch {
+            pickerFolders = []
+        }
+    }
+
+    /// Names for the breadcrumb, starting with the storage's own name. Places show their
+    /// friendly name: "Photos", not "Camera".
     public var breadcrumb: [String] {
         let root = storages.first { $0.id == (selectedStorage ?? PhoneStorage.primary) }?.description ?? "Phone"
-        return [root] + path.map(\.name)
+        return [root] + path.map(\.displayName)
     }
 
     /// The popup-menu title for saving files, matched to how many are selected.
@@ -351,7 +510,7 @@ public final class AppModel {
     public func downloadSelection(to destination: URL) async {
         let chosen = entries.filter { selection.contains($0.handle) }
         let items = chosen.isEmpty ? entries : chosen
-        let folderNames = path.map(\.name)
+        let folderNames = currentFolderRoute
         var transfers: [Transfer] = []
         for item in items {
             if item.isDirectory {
@@ -403,6 +562,32 @@ public final class AppModel {
         }
     }
 
+    /// Asks where files should go, then downloads everything inside a place's folder, keeping
+    /// the phone's own layout.
+    public func downloadPlaceViaPanel(_ place: PhonePlace) async {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.message = "Where should the files go?"
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        await downloadPlaceContents(place, to: destination)
+    }
+
+    /// Downloads everything inside a place's folder.
+    public func downloadPlaceContents(_ place: PhonePlace, to destination: URL) async {
+        guard let session else { return }
+        do {
+            var transfers: [Transfer] = []
+            for (file, filePath) in try await session.files(under: place.object, at: place.route) {
+                transfers.append(.download(file, in: filePath, to: destination.appending(path: filePath.joined(separator: "/"))))
+            }
+            await queue.add(transfers)
+        } catch {
+            listingError = error.localizedDescription
+        }
+    }
+
     /// Uploads files into the folder on screen.
     /// Asks where files should land, then downloads what's selected (or everything on screen).
     public func downloadViaPanel() async {
@@ -428,7 +613,7 @@ public final class AppModel {
 
     public func upload(_ files: [URL]) async {
         guard !files.isEmpty else { return }
-        let folderPath = path.map(\.name)
+        let folderPath = currentFolderRoute
         let storage = selectedStorage ?? PhoneStorage.primary
         await queue.add(files.map { Transfer.upload($0, to: folderPath, storageID: storage) })
     }
@@ -689,7 +874,7 @@ public final class AppModel {
     // MARK: Diagnosis
 
     public func updateDiagnosis() {
-        let route = path.map(\.name).joined(separator: "/")
+        let route = currentFolderRoute.joined(separator: "/")
         diagnosis = ConnectionAdvisor.diagnose(devices: devices, link: link, phoneIsFull: phoneIsFull, lookingIn: route.isEmpty ? nil : route)
     }
 }

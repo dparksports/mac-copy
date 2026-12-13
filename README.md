@@ -6,20 +6,48 @@ speak MTP, the language Android uses for files over USB. Google's answer, Androi
 Transfer, stopped being updated years ago. The alternative is your phone maker's own desktop
 app — closed, heavy, and built around their account, not around your photos.
 
-**MacCopy is the missing piece.** A small, free, open-source Mac app that speaks your phone's
-language directly. Nothing is installed on the phone, no account is needed, and your photos,
-videos, downloads, PDFs and everything else go from the cable to your disk — and nowhere
-else. You can read every line of it and build it yourself.
+**MacCopy is the missing piece.** A small, free Mac app that speaks your phone's language
+directly. Nothing is installed on the phone, no account is needed, and your photos, videos,
+downloads, PDFs and everything else go from the cable to your disk — and nowhere else. It's
+open source, if you're ever curious about how it works.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Steps-dark.svg">
   <img src="Docs/Steps-light.svg" alt="Three cards: 1, plug the phone in — any USB cable that charges it will do; 2, choose File transfer — unlock the phone, pull down its notifications, tap File transfer; 3, copy with MacCopy — select, drag into Finder, or click Save. Photos come across intact.">
 </picture>
 
+## Get it
+
+**[Download MacCopy for Apple silicon →](https://github.com/dparksports/mac-copy/releases/download/v2026.12.12.1/MacCopy-2026.12.12.1-macos-arm64.zip)**
+(free, about 2 MB). Unzip it and drag **MacCopy.app** into Applications.
+
+<!-- When a release ships, point this link at the new zip, and read the "Not verified" list below before publishing. All releases: https://github.com/dparksports/mac-copy/releases -->
+
+Because the app isn't signed with a paid Apple Developer certificate, macOS asks for one
+extra confirmation the first time you open it — the price of a program you can inspect, and
+you do it once:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/FirstLaunch-dark.svg">
+  <img src="Docs/FirstLaunch-light.svg" alt="Four cards: 1, download the zip from MacCopy's page on GitHub; 2, unzip it and drag MacCopy.app onto Applications; 3, right-click MacCopy.app and choose Open — not a double-click; 4, click Open in the dialog — macOS checks the app, remembers your choice, and doesn't ask again.">
+</picture>
+
+1. **Right-click MacCopy.app in Applications and choose "Open"** — don't double-click.
+2. **Click "Open" in the dialog.** macOS checks the app, remembers your choice, and from the
+   second launch on it behaves like any app.
+
+If macOS still refuses — or you prefer the terminal — this one line does the same thing:
+
+    xattr -d com.apple.quarantine /Applications/MacCopy.app
+
 ## What you can do
 
-- **Browse the phone** — its storages, folders and files, with sizes and dates, right in the
-  app's window.
+- **Photos and Downloads up front** — simple mode shows the folders people actually want,
+  named for what's inside: Photos, Screenshots, Downloads, Documents, Music, Movies — only
+  the ones your phone has. Any place can be pointed at a different folder if yours lives
+  somewhere else.
+- **Every folder, when you want it** — advanced mode browses the whole phone from its root,
+  with sizes and dates, right in the app's window.
 - **Copy to a folder you choose** — select what you want (or take a whole folder), pick the
   destination, and watch the queue work. Right-click a selection for "Save to Folder…".
 - **Drag straight into Finder** — select photos and drag them onto a Finder folder or the
@@ -37,31 +65,6 @@ else. You can read every line of it and build it yourself.
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Overview-dark.svg">
   <img src="Docs/Overview-light.svg" alt="A Mac and an Android phone joined by a USB cable: browsing and downloading one way, dropping files in to upload the other. Around them, four cards: a queue that waits for the phone, new-photos import, plain-language help when the phone won't connect, and a diagnostics report to send in.">
 </picture>
-
-## Get it, and open it for the first time
-
-Download the zip from the
-[releases page](https://github.com/dparksports/mac-copy/releases) — `MacCopy-<date>-macos-arm64.zip`.
-
-Because MacCopy isn't signed with a paid Apple Developer certificate, macOS asks for one
-extra confirmation the first time you open it. That's the whole catch of an app you can
-inspect and build yourself — and you do it once:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Docs/FirstLaunch-dark.svg">
-  <img src="Docs/FirstLaunch-light.svg" alt="Four cards: 1, download the zip from MacCopy's page on GitHub; 2, unzip it and drag MacCopy.app onto Applications; 3, right-click MacCopy.app and choose Open — not a double-click; 4, click Open in the dialog — macOS checks the app, remembers your choice, and doesn't ask again.">
-</picture>
-
-1. **Download** the zip from the releases page. It lands in your Downloads folder.
-2. **Unzip** it (double-click) and **drag MacCopy.app into Applications**.
-3. **Right-click MacCopy.app and choose "Open"** — don't double-click. The first launch of an
-   unsigned app needs this nudge.
-4. **Click "Open" in the dialog.** macOS checks the app, remembers your choice, and MacCopy
-   opens. From the second launch on, it behaves like any app.
-
-If macOS still refuses — or you prefer the terminal — this one line does the same thing:
-
-    xattr -d com.apple.quarantine /Applications/MacCopy.app
 
 ## Status: what's verified, and what isn't
 
@@ -84,22 +87,22 @@ phone models are unverified.** Not in this release yet:
 Releases are marked pre-release until more than one phone has been tried — so for now, keep a
 copy of anything important until you've checked what came across.
 
-## Read it, build it yourself
+## Build it yourself (optional)
 
-That's what open source is for. Needs macOS 14 or later and Swift 6 — the free Command Line
-Tools are enough; no Xcode, no paid account, no App Store.
+You never have to build anything to use MacCopy — the downloads above are enough. But it's
+open source under the [Apache License 2.0](LICENSE), so if you'd like to see how it works or
+build your own copy, it's plain Swift: macOS 14 or later and the free Command Line Tools, no
+paid account.
 
     git clone https://github.com/dparksports/mac-copy.git
     cd mac-copy
-    Scripts/ci.sh                    # build and test, debug and release: what passes before a release
+    Scripts/ci.sh                    # build and test, debug and release
     swift test                       # the tests on their own
     Scripts/make-app.sh              # MacCopy.app, in the repository's root folder
-    open MacCopy.app
 
 The tests need no phone: they drive a simulated Android phone that behaves the way Android's
-own MTP implementation does, down to packet boundaries. One test reads the real USB registry
-to check that attached devices are listed; it opens nothing. The app icon and the diagrams in
-this file are drawn by scripts in `Scripts/` and `Docs/`, so even those are inspectable.
+own MTP implementation does, down to packet boundaries. The app icon and the diagrams in this
+file are drawn by scripts in `Scripts/` and `Docs/`, so even those are inspectable.
 
 ## How it fits together
 
