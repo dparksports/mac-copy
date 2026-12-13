@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430">
+  <style>
+    .h1 { font: 600 27px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #1D1D1F; }
+    .h2 { font: 400 15px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #6E6E73; }
+    .name { font: 600 17px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #1D1D1F; }
+    .sub { font: 400 13.5px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #6E6E73; }
+    .num { font: 700 15px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FFFFFF; }
+    .card { fill: #F5F5F7; stroke: #D2D2D7; stroke-width: 1; }
+    .tint { fill: #E8F1FF; }
+    .accent { fill: #007AFF; }
+    .glyph { stroke: #007AFF; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .flow { stroke: #007AFF; stroke-width: 3.5; stroke-linecap: round; fill: none; opacity: 0.55; }
+  </style>
+
+  <text class="h1" x="40" y="52">Copying from your phone takes three steps</text>
+  <text class="h2" x="40" y="82">Nothing is installed on the phone: it already speaks file transfer over USB. MacCopy speaks it too.</text>
+
+  <!-- Step 1 -->
+  <rect class="card" x="40" y="112" width="280" height="260" rx="18"/>
+  <circle class="accent" cx="78" cy="150" r="16"/>
+  <text class="num" x="78" y="155" text-anchor="middle">1</text>
+  <circle class="tint" cx="180" cy="196" r="36"/>
+  <rect class="glyph" x="152" y="178" width="15" height="32" rx="3.5"/>
+  <path class="glyph" d="M156 183 h7"/>
+  <path class="glyph" d="M167 196 c8 8, 14 14, 23 16"/>
+  <rect class="glyph" x="190" y="210" width="28" height="18" rx="3.5"/>
+  <text class="name" x="180" y="278" text-anchor="middle">Plug the phone in</text>
+  <text class="sub" x="180" y="304" text-anchor="middle">Any USB cable that charges it</text>
+  <text class="sub" x="180" y="326" text-anchor="middle">will do, into any Mac port.</text>
+
+  <!-- Step 2 -->
+  <rect class="card" x="340" y="112" width="280" height="260" rx="18"/>
+  <circle class="accent" cx="378" cy="150" r="16"/>
+  <text class="num" x="378" y="155" text-anchor="middle">2</text>
+  <circle class="tint" cx="480" cy="196" r="36"/>
+  <rect class="glyph" x="468" y="176" width="24" height="40" rx="4"/>
+  <rect class="glyph" x="460" y="190" width="40" height="14" rx="3"/>
+  <path class="glyph" d="M475 196 v6 m-3.5 -3 l3.5 3.5 3.5 -3.5"/>
+  <text class="name" x="480" y="278" text-anchor="middle">Choose File transfer</text>
+  <text class="sub" x="480" y="304" text-anchor="middle">Unlock the phone, pull down its</text>
+  <text class="sub" x="480" y="326" text-anchor="middle">notifications, tap File transfer.</text>
+
+  <!-- Step 3 -->
+  <rect class="card" x="640" y="112" width="280" height="260" rx="18"/>
+  <circle class="accent" cx="678" cy="150" r="16"/>
+  <text class="num" x="678" y="155" text-anchor="middle">3</text>
+  <circle class="tint" cx="780" cy="196" r="36"/>
+  <rect class="glyph" x="760" y="178" width="40" height="26" rx="4"/>
+  <path class="glyph" d="M764 200 l8 -7 6 5 7 -8"/>
+  <path class="glyph" d="M780 210 v10 m-4.5 -4 l4.5 4.5 4.5 -4.5"/>
+  <path class="glyph" d="M768 226 h24"/>
+  <text class="name" x="780" y="278" text-anchor="middle">Copy with MacCopy</text>
+  <text class="sub" x="780" y="304" text-anchor="middle">Select, drag into Finder, or click</text>
+  <text class="sub" x="780" y="326" text-anchor="middle">Save. Photos come across intact.</text>
+
+  <!-- Flow arrows between the steps -->
+  <path class="flow" d="M326 240 h8 m-4 -4 l5 4 -5 4" transform="translate(-2 0)"/>
+  <path class="flow" d="M336 240 h8 m-4 -4 l5 4 -5 4" transform="translate(2 0)"/>
+  <path class="flow" d="M626 240 h8 m-4 -4 l5 4 -5 4" transform="translate(-2 0)"/>
+  <path class="flow" d="M636 240 h8 m-4 -4 l5 4 -5 4" transform="translate(2 0)"/>
+
+  <text class="sub" x="40" y="408">The phone stays the phone: no account, no cable software, nothing added to it.</text>
+</svg>

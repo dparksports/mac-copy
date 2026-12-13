@@ -1,29 +1,20 @@
 # MacCopy
 
-Copy the photos, videos, downloads, PDFs and everything else on your Android phone to your
-Mac over a USB cable — and send files back. Nothing is installed on the phone: unlock it,
-choose file transfer, and it's ready. And nothing proprietary is needed on the Mac: MacCopy
-is free and open source, so you can read every line of it and build it yourself.
+**The Mac doesn't support copying photos from your Android phone.** Plug in a Samsung Galaxy,
+a Google Pixel, or any other Android phone, and Finder shows nothing at all: macOS doesn't
+speak MTP, the language Android uses for files over USB. Google's answer, Android File
+Transfer, stopped being updated years ago. The alternative is your phone maker's own desktop
+app — closed, heavy, and built around their account, not around your photos.
+
+**MacCopy is the missing piece.** A small, free, open-source Mac app that speaks your phone's
+language directly. Nothing is installed on the phone, no account is needed, and your photos,
+videos, downloads, PDFs and everything else go from the cable to your disk — and nowhere
+else. You can read every line of it and build it yourself.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Docs/Overview-dark.svg">
-  <img src="Docs/Overview-light.svg" alt="A Mac and an Android phone joined by a USB cable: browsing and downloading one way, dropping files in to upload the other. Around them, four cards: a queue that waits for the phone, new-photos import, plain-language help when the phone won't connect, and a diagnostics report to send in.">
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/Steps-dark.svg">
+  <img src="Docs/Steps-light.svg" alt="Three cards: 1, plug the phone in — any USB cable that charges it will do; 2, choose File transfer — unlock the phone, pull down its notifications, tap File transfer; 3, copy with MacCopy — select, drag into Finder, or click Save. Photos come across intact.">
 </picture>
-
-## Why
-
-Your phone already knows how to hand its files over: when you plug it in and choose "file
-transfer", Android speaks a protocol called MTP over the cable. The Mac never learned to
-speak it. For years the answer was Google's Android File Transfer, which itself hasn't been
-updated in years, or your phone maker's own desktop app — closed, heavy, and built around
-their account, not around your files.
-
-MacCopy takes the other road. It speaks MTP itself, natively, so it needs no vendor software
-at all — not on the phone, which already speaks it, and not on the Mac, which you may build
-from this repository with Apple's free Command Line Tools, no account required. Your files
-go from the cable to your disk, and nowhere else. The app has no sign-in, shows no ads, and
-makes no network connections of its own; its diagnostics report, if you ever ask for one,
-redacts your personal details.
 
 ## What you can do
 
@@ -35,11 +26,42 @@ redacts your personal details.
   desktop: the drag shows a little stack of the actual pictures, Finder only asks where they
   go, and the copies run through the queue. Folders can't be dragged out yet.
 - **Send files to the phone** — drop files onto the window, into the folder you're viewing.
-- **A queue that forgives** — progress, pause and resume, and if the phone is unplugged
-  mid-copy, it waits and carries on when the phone is back.
+- **A queue that forgives** — progress for the whole batch and for each file, pause and
+  resume, and if the phone is unplugged mid-copy, it waits and carries on when the phone is
+  back.
 - **Import new photos in one pass** — everything the Mac hasn't seen before, and nothing else.
 - **Help in plain language** when the phone won't connect, and a diagnostics report with your
   serial numbers and folders redacted, if you ever need to ask for help.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/Overview-dark.svg">
+  <img src="Docs/Overview-light.svg" alt="A Mac and an Android phone joined by a USB cable: browsing and downloading one way, dropping files in to upload the other. Around them, four cards: a queue that waits for the phone, new-photos import, plain-language help when the phone won't connect, and a diagnostics report to send in.">
+</picture>
+
+## Get it, and open it for the first time
+
+Download the zip from the
+[releases page](https://github.com/dparksports/mac-copy/releases) — `MacCopy-<date>-macos-arm64.zip`.
+
+Because MacCopy isn't signed with a paid Apple Developer certificate, macOS asks for one
+extra confirmation the first time you open it. That's the whole catch of an app you can
+inspect and build yourself — and you do it once:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/FirstLaunch-dark.svg">
+  <img src="Docs/FirstLaunch-light.svg" alt="Four cards: 1, download the zip from MacCopy's page on GitHub; 2, unzip it and drag MacCopy.app onto Applications; 3, right-click MacCopy.app and choose Open — not a double-click; 4, click Open in the dialog — macOS checks the app, remembers your choice, and doesn't ask again.">
+</picture>
+
+1. **Download** the zip from the releases page. It lands in your Downloads folder.
+2. **Unzip** it (double-click) and **drag MacCopy.app into Applications**.
+3. **Right-click MacCopy.app and choose "Open"** — don't double-click. The first launch of an
+   unsigned app needs this nudge.
+4. **Click "Open" in the dialog.** macOS checks the app, remembers your choice, and MacCopy
+   opens. From the second launch on, it behaves like any app.
+
+If macOS still refuses — or you prefer the terminal — this one line does the same thing:
+
+    xattr -d com.apple.quarantine /Applications/MacCopy.app
 
 ## Status: what's verified, and what isn't
 
@@ -61,15 +83,6 @@ phone models are unverified.** Not in this release yet:
 
 Releases are marked pre-release until more than one phone has been tried — so for now, keep a
 copy of anything important until you've checked what came across.
-
-## Get it
-
-Download `MacCopy-<version>-macos-arm64.zip` from the
-[releases page](https://github.com/dparksports/mac-copy/releases), unzip it, and move
-`MacCopy.app` to Applications.
-
-The app is signed ad hoc, not by Apple, so the first launch needs a nudge: right-click
-MacCopy.app and choose Open.
 
 ## Read it, build it yourself
 
@@ -112,15 +125,15 @@ this file are drawn by scripts in `Scripts/` and `Docs/`, so even those are insp
   <img src="Docs/Help-light.svg" alt="Four cards: the phone shares nothing — unlock it and allow access; file transfer is switched off — choose File transfer in the phone's notifications; another app has it — the app names which one, quit it and replug; the phone isn't answering — skip hubs, try another cable or port.">
 </picture>
 
-`maccopy scan` gives the same advice from a terminal, and `maccopy diagnostics` writes a report
-to send in. The report leaves out serial numbers, home and temporary folders, and the names
-of mounted disks; file names stay in, because a problem is usually about them, so read it
-before sending it to anyone.
-
 One thing the advice helps with directly: Apple's own photo-import service can claim a phone
 the moment it's plugged in, before MacCopy can reach it. When that happens, the app offers to
 keep the importer from claiming phones automatically — and, if you ask it to, to keep the
 importer from running at all. Both are undone from Settings.
+
+`maccopy scan` gives the same advice from a terminal, and `maccopy diagnostics` writes a report
+to send in. The report leaves out serial numbers, home and temporary folders, and the names
+of mounted disks; file names stay in, because a problem is usually about them, so read it
+before sending it to anyone.
 
 ## The command-line tool
 
