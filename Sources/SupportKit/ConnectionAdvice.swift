@@ -66,7 +66,11 @@ public enum ConnectionIssue: Sendable, Equatable, Identifiable {
             return "The phone is plugged in, but it's set to charge only, so it isn't offering its files."
         case .heldByAnotherApp(_, let holder):
             let who = holder.map { "\($0.displayName) has it open" } ?? "something else has it open"
-            return "Only one app can talk to a phone at a time, and right now \(who)."
+            var text = "Only one app can talk to a phone at a time, and right now \(who)."
+            if holder?.isApplePhotoImporter == true {
+                text += " This one scans phones for photos when they're plugged in, and usually lets go once the phone has been unplugged and plugged back in."
+            }
+            return text
         case .phoneNotResponding(_, let detail):
             return "The phone is plugged in but didn't respond when the Mac spoke to it. (\(detail))"
         case .phoneIsFull:

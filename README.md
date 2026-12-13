@@ -117,6 +117,11 @@ to send in. The report leaves out serial numbers, home and temporary folders, an
 of mounted disks; file names stay in, because a problem is usually about them, so read it
 before sending it to anyone.
 
+One thing the advice helps with directly: Apple's own photo-import service can claim a phone
+the moment it's plugged in, before MacCopy can reach it. When that happens, the app offers to
+keep the importer from claiming phones automatically — and, if you ask it to, to keep the
+importer from running at all. Both are undone from Settings.
+
 ## The command-line tool
 
     swift build -c release --product maccopy

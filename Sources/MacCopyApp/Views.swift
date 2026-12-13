@@ -39,7 +39,7 @@ struct AppWindow: View {
             StatusBar(model: model)
             Divider()
             if !model.diagnosis.issues.isEmpty {
-                IssueList(issues: model.diagnosis.issues)
+                IssueList(model: model, issues: model.diagnosis.issues)
                 Divider()
             }
             if let error = model.listingError {
@@ -131,12 +131,13 @@ struct StatusBar: View {
 // MARK: - Issues
 
 struct IssueList: View {
+    var model: AppModel
     let issues: [ConnectionIssue]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(issues) { issue in
-                IssueCard(issue: issue)
+                IssueCard(model: model, issue: issue)
                 if issue.id != issues.last?.id { Divider().padding(.leading, 12) }
             }
         }
@@ -145,6 +146,7 @@ struct IssueList: View {
 }
 
 struct IssueCard: View {
+    var model: AppModel
     let issue: ConnectionIssue
 
     var body: some View {
@@ -164,10 +166,37 @@ struct IssueCard: View {
                     NSWorkspace.shared.open(address)
                 }
             }
+            if case .heldByAnotherApp(_, let holder) = issue, holder?.isApplePhotoImporter == true {
+                photoImporterActions
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var photoImporterActions: some View {
+        if model.photoImportClaimsAtPlugIn {
+            Button("Stop it claiming the phone automatically") {
+                model.setPhotoImportAutoGrab(false)
+            }
+            Text("This switches off Apple's automatic import scan for phones. Imports you start by hand in Photos keep working, and it can be switched back on in MacCopy's settings.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        if model.photoImportDaemonDisabled != true {
+            Button("Disable the importer entirely…") {
+                model.setPhotoImportDaemonDisabled(true)
+            }
+            Text("Until it's switched back on, Photos and Image Capture can't import from any camera.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        if let error = model.photoImportError {
+            Text(error)
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
     }
 
     private var icon: String {
@@ -360,10 +389,14 @@ struct TransferPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             if !model.queueItems.isEmpty {
+                let summary = model.queueSummary
                 Divider()
                 HStack(spacing: 8) {
                     Text("Transfers").font(.headline)
-                    Text("\(model.queueItems.count)").monospacedDigit().foregroundStyle(.secondary)
+                    Text(summary.countText).monospacedDigit().foregroundStyle(.secondary)
+                    if let bytes = summary.bytesText {
+                        Text(bytes).monospacedDigit().foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button("Pause") { model.pauseAll() }
                     Button("Resume") { model.resumeAll() }
@@ -371,6 +404,13 @@ struct TransferPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
+                if let fraction = summary.fraction {
+                    ProgressView(value: fraction)
+                        .progressViewStyle(.linear)
+                        .controlSize(.small)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 6)
+                }
                 Divider()
                 List(model.queueItems) { entry in
                     TransferRow(entry: entry, model: model)
@@ -393,10 +433,12 @@ struct TransferRow: View {
             Text(entry.name).lineLimit(1).truncationMode(.middle)
             Spacer()
             switch entry.state {
-            case .running(let progress, _, _):
+            case .running(let progress, _, let total):
                 ProgressView(value: progress)
                     .frame(width: 130)
-                Text("\(Int(progress * 100))%").monospacedDigit().frame(width: 36, alignment: .trailing)
+                Text(bytesText(progress: progress, total: total))
+                    .monospacedDigit()
+                    .frame(width: 96, alignment: .trailing)
             case .waiting:
                 stateLabel("waiting")
             case .paused(let reason):
@@ -425,6 +467,17 @@ struct TransferRow: View {
             .disabled(entry.state.isRunning)
         }
         .padding(.vertical, 2)
+        .help(entry.transfer.localURL.path)
+    }
+
+    /// "2.1 of 3.5 MB" while the total is known; percent alone when it isn't.
+    private func bytesText(progress: Double, total: UInt64?) -> String {
+        if let total, total > 0 {
+            let copied = Int64((Double(total) * progress).rounded())
+            let format = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+            return "\(format(copied)) of \(format(Int64(total)))"
+        }
+        return "\(Int((progress * 100).rounded()))%"
     }
 
     private var color: Color {
@@ -565,6 +618,26 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("Plugging in the phone") {
+                Toggle("Let Apple's photo importer claim the phone automatically", isOn: Binding(
+                    get: { model.photoImportClaimsAtPlugIn },
+                    set: { model.setPhotoImportAutoGrab($0) }
+                ))
+                Text("Switched off, MacCopy gets the phone right away and Apple's import scanner stays out of the way. Imports you start by hand in Photos keep working.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Disable Apple's photo importer entirely", isOn: Binding(
+                    get: { model.photoImportDaemonDisabled == true },
+                    set: { model.setPhotoImportDaemonDisabled($0) }
+                ))
+                Text("Until it's switched back on, Photos and Image Capture can't import from cameras.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let error = model.photoImportError {
+                    Text(error)
+                        .foregroundStyle(.red)
+                }
+            }
             Section("Importing photos") {
                 Toggle("Include videos", isOn: Binding(
                     get: { model.importVideos },
@@ -583,7 +656,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 320)
+        .frame(width: 440, height: 480)
     }
 }
 

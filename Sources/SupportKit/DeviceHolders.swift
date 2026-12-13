@@ -30,7 +30,22 @@ public struct DeviceHolder: Sendable, Equatable, Hashable, Identifiable {
     static let familiarNames = [
         "ptpcamera": "Image Capture",
         "PTPCamera": "Image Capture",
+        "ptpcamerad": "Apple's photo-import service",
     ]
+
+    /// Whether this is one of Apple's photo-import processes, which wake up as a phone is
+    /// plugged in and claim it before anything else can open it. Their kernel spelling differs
+    /// across macOS versions: "ptpcamera" and "ptpcamerad".
+    public var isApplePhotoImporter: Bool {
+        processName.lowercased().hasPrefix("ptpcamera")
+    }
+
+    /// Asks the process to stop, the way pressing stop would: a polite termination signal, and
+    /// launchd starts it again if something needs it.
+    @discardableResult
+    public func stop() -> Bool {
+        kill(pid, SIGTERM) == 0
+    }
 
     /// What to call it in a sentence: a familiar name if it has one, else the app's name if it's
     /// an app that's running, else the process name.

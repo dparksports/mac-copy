@@ -68,6 +68,48 @@ public final class AppModel {
     /// The app service error, if asking to open at login was refused.
     public var loginError: String?
 
+    // MARK: Apple's photo importer
+
+    /// The switches that keep Apple's photo importer (ptpcamerad) from claiming the phone.
+    private let photoImportClaiming = PhotoImportClaiming()
+
+    /// Whether Apple's photo importer still claims phones as they're plugged in.
+    public private(set) var photoImportClaimsAtPlugIn = true
+    /// Whether the importer's daemon is kept from running at all. Nil when it can't be told.
+    public private(set) var photoImportDaemonDisabled: Bool?
+    /// What macOS said when asked to change the importer, if it refused.
+    public private(set) var photoImportError: String?
+
+    /// Reads what Apple's photo importer is currently set to do.
+    public func refreshPhotoImportState() {
+        photoImportClaimsAtPlugIn = photoImportClaiming.claimsAtPlugIn
+        photoImportDaemonDisabled = photoImportClaiming.daemonDisabled
+    }
+
+    /// Stops Apple's photo importer from claiming phones as they're plugged in (or lets it
+    /// again); while stopping it, asks a scanner holding the phone right now to stand down.
+    public func setPhotoImportAutoGrab(_ allowed: Bool) {
+        photoImportClaiming.setClaimsAtPlugIn(allowed)
+        photoImportError = nil
+        if !allowed, let device = link.device {
+            for holder in device.otherHolders where holder.isApplePhotoImporter {
+                holder.stop()
+            }
+        }
+        refreshPhotoImportState()
+        updateDiagnosis()
+    }
+
+    /// Keeps the importer's daemon from running at all (`true`), or lets it run again (`false`).
+    public func setPhotoImportDaemonDisabled(_ disabled: Bool) {
+        photoImportError = nil
+        if case .failure(let refusal) = photoImportClaiming.setDaemonDisabled(disabled) {
+            photoImportError = "macOS refused the change: \(refusal.message)"
+        }
+        refreshPhotoImportState()
+        updateDiagnosis()
+    }
+
     // MARK: New photos
 
     public struct ImportPlan: Identifiable {
@@ -84,16 +126,16 @@ public final class AppModel {
 
     public var session: PhoneSession? { link.session }
 
-    /// The release number and its date, shown in the app and written into diagnostics: from the
-    /// bundle when the app has been assembled into one, otherwise the version this source is at.
+    /// The release's date, shown in the app and written into diagnostics: from the bundle when
+    /// the app has been assembled into one, otherwise the date this source is at. Versions are
+    /// dates — the next release is simply whatever day it ships.
     static let version: String = {
         let info = Bundle.main.infoDictionary
-        let number = info?["CFBundleShortVersionString"] as? String
-        let date = info?["CFBundleVersion"] as? String
-        guard Bundle.main.bundleURL.pathExtension == "app", let number, !number.isEmpty else {
-            return "0.4.0 (2026-12-12)"
+        guard Bundle.main.bundleURL.pathExtension == "app",
+              let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
+            return "2026.12.12"
         }
-        return date.map { "\(number) (\($0))" } ?? number
+        return number
     }()
 
     public init(
@@ -127,6 +169,7 @@ public final class AppModel {
 
     public func start() {
         guard connectorTask == nil else { return }
+        refreshPhotoImportState()
         connectorTask = Task { [weak self] in
             await self?.connector.start()
             // A stream that ends at once, if there's no model left to hand the changes to.
@@ -148,6 +191,7 @@ public final class AppModel {
                     }
                 }
                 self.updateDiagnosis()
+                self.refreshDockProgress()
             }
         }
     }
@@ -451,6 +495,91 @@ public final class AppModel {
     public func clearFinished() { Task { await queue.clearFinished() } }
     public func pauseAll() { Task { await queue.pause() } }
     public func resumeAll() { Task { await queue.resume() } }
+
+    /// How far the queue has got, for the panel header and the Dock.
+    public var queueSummary: QueueSummary {
+        QueueSummary.of(queueItems)
+    }
+
+    /// Mirrors the queue's progress onto the Dock icon as a percent badge, so it's visible
+    /// however busy the window is. Cleared when nothing is outstanding. (Modern AppKit offers
+    /// no determinate dock progress bar, so the badge carries the number.)
+    private func refreshDockProgress() {
+        guard let app = NSApp else { return }    // tests run without an application
+        let outstanding = queueItems.contains { !$0.state.isSettled }
+        if outstanding, let fraction = queueSummary.fraction {
+            app.dockTile.badgeLabel = "\(Int((fraction * 100).rounded()))%"
+        } else {
+            app.dockTile.badgeLabel = nil
+        }
+    }
+
+    /// How far a batch of transfers has got: how many files are done, and how many bytes of the
+    /// known total have crossed the cable. Drives the panel header and the Dock icon.
+    public struct QueueSummary: Equatable {
+        public let totalFiles: Int
+        public let finishedFiles: Int
+        /// Nil when any file's size is unknown, since a fraction of unknown is no fraction at all.
+        public let bytesCopied: UInt64?
+        public let bytesTotal: UInt64?
+
+        /// How far along, from 0 to 1: by bytes when every size is known, else by file count.
+        public var fraction: Double? {
+            if let copied = bytesCopied, let total = bytesTotal, total > 0 {
+                return min(Double(copied) / Double(total), 1)
+            }
+            guard totalFiles > 0 else { return nil }
+            return Double(finishedFiles) / Double(totalFiles)
+        }
+
+        /// "37 of 78", for the panel header.
+        public var countText: String {
+            "\(finishedFiles) of \(totalFiles)"
+        }
+
+        /// "1.2 GB of 4.6 GB", when the sizes are known.
+        public var bytesText: String? {
+            guard totalFiles > 0, let copied = bytesCopied, let total = bytesTotal else { return nil }
+            let formatter = ByteCountFormatter()
+            formatter.countStyle = .file
+            return "\(formatter.string(fromByteCount: Int64(copied))) of \(formatter.string(fromByteCount: Int64(total)))"
+        }
+
+        /// Sums up what a queue's entries say has happened.
+        public static func of(_ items: [QueueEntry]) -> QueueSummary {
+            var finished = 0
+            var total: UInt64 = 0
+            var copied: UInt64 = 0
+            var sizesKnown = true
+            for entry in items {
+                let size = entry.transfer.phone.size
+                if let size {
+                    total += size
+                } else {
+                    sizesKnown = false
+                }
+                switch entry.state {
+                case .finished(.copied(let bytes, _)), .finished(.replaced(let bytes, _)):
+                    finished += 1
+                    copied += bytes
+                case .finished(.skipped):
+                    // Already on this Mac: nothing left to do, so its size counts as done.
+                    finished += 1
+                    if let size { copied += size }
+                case .running(_, let bytes, _):
+                    copied += bytes
+                default:
+                    break    // waiting, paused, failed, cancelled: not done, nothing copied
+                }
+            }
+            return QueueSummary(
+                totalFiles: items.count,
+                finishedFiles: finished,
+                bytesCopied: sizesKnown ? copied : nil,
+                bytesTotal: sizesKnown ? total : nil
+            )
+        }
+    }
 
     // MARK: New photos
 
