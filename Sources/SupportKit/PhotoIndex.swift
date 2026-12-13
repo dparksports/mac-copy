@@ -47,11 +47,11 @@ public struct PhotoIndexStore: Sendable {
         self.fileURL = fileURL
     }
 
-    /// ~/Library/Application Support/MacMTP/photos.json
+    /// ~/Library/Application Support/MacCopy/photos.json
     public static func standard() -> PhotoIndexStore {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return PhotoIndexStore(fileURL: support.appendingPathComponent("MacMTP/photos.json"))
+        return PhotoIndexStore(fileURL: support.appendingPathComponent("MacCopy/photos.json"))
     }
 
     public func load() -> PhotoIndex {

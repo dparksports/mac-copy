@@ -45,7 +45,7 @@ import TransferKit
     @Test func anUnreadableSavedListIsKeptAsideAndStartsEmpty() throws {
         let directory = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("MacMTP/queue.json")
+        let file = directory.appendingPathComponent("MacCopy/queue.json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{not json".utf8).write(to: file)
 

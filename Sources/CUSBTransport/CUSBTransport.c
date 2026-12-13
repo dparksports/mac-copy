@@ -2,7 +2,7 @@
 //  CUSBTransport.c
 //  CUSBTransport
 //
-//  Thin IOKit layer for MacMTP: read-only USB enumeration, attach/detach
+//  Thin IOKit layer for MacCopy: read-only USB enumeration, attach/detach
 //  notification, and timed bulk transfers over one interface.
 //
 //  Enumeration only reads I/O Registry properties and never opens a device.
@@ -213,7 +213,7 @@ int cusbx_start_watching(void) {
 
     bool ok = watch_signal && watch_port;
     if (!ok) {
-        watch_queue = dispatch_queue_create("macmtp.usb-notify", NULL);
+        watch_queue = dispatch_queue_create("maccopy.usb-notify", NULL);
         watch_port = IONotificationPortCreate(kIOMainPortDefault);
         ok = watch_queue && watch_port && watch_signal;
         if (ok) IONotificationPortSetDispatchQueue(watch_port, watch_queue);

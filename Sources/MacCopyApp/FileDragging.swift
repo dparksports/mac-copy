@@ -85,18 +85,20 @@ final class DragWatcherView: NSView {
 
         sessionUnderWay = true
         model.isDraggingOut = true
-        let image = DragBadge.image(count: entries.count, name: entries[0].name)
-        let items = entries.map { entry -> NSDraggingItem in
-            let item = NSDraggingItem(pasteboardWriter: dragger.promiseProvider(for: entry))
-            item.setDraggingFrame(
-                CGRect(
-                    x: here.x - image.size.width / 2,
-                    y: here.y - image.size.height / 2,
-                    width: image.size.width,
-                    height: image.size.height
-                ),
-                contents: image
+        // One card per file, fanned down-right like a grabbed pile; the last card sits at the
+        // cursor, on top, and carries the chip saying how many files are coming.
+        let items = entries.enumerated().map { index, entry -> NSDraggingItem in
+            let card = DragCard.image(
+                entry: entry,
+                thumbnail: model.thumbnail(for: entry),
+                badge: index == entries.count - 1 && entries.count > 1 ? entries.count : nil
             )
+            let origin = CGPoint(
+                x: here.x - card.size.width / 2 + CGFloat(index) * 16,
+                y: here.y - card.size.height / 2 - CGFloat(index) * 14
+            )
+            let item = NSDraggingItem(pasteboardWriter: dragger.promiseProvider(for: entry))
+            item.setDraggingFrame(CGRect(origin: origin, size: card.size), contents: card)
             return item
         }
         beginDraggingSession(with: items, event: event, source: self)
@@ -168,31 +170,60 @@ final class FilePromiseDragger: NSObject, NSFilePromiseProviderDelegate {
     }
 }
 
-/// The drag image: the first file's name, or how many files there are.
-private enum DragBadge {
-    static func image(count: Int, name: String) -> NSImage {
-        let label: String
-        if count == 1 {
-            let shortened = name.count > 30 ? "\(name.prefix(29))…" : name
-            label = shortened
-        } else {
-            label = "\(count) files"
-        }
-        let text = NSAttributedString(string: label, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.labelColor,
-        ])
-        let textSize = text.size()
-        let size = NSSize(width: ceil(textSize.width) + 24, height: ceil(textSize.height) + 14)
+/// The drag picture for one file: a white card holding the file's picture — a thumbnail fetched
+/// from the phone when there is one, the file type's icon otherwise — and, on one card of
+/// several, a chip saying how many files are being carried.
+private enum DragCard {
+    static func image(entry: PhoneObject, thumbnail: NSImage?, badge: Int?) -> NSImage {
+        let size = NSSize(width: 76, height: 92)
         let image = NSImage(size: size)
         image.lockFocusFlipped(true)
         let rect = NSRect(origin: .zero, size: size)
-        NSColor.windowBackgroundColor.withAlphaComponent(0.92).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
-        NSColor.separatorColor.setStroke()
-        NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7).stroke()
-        text.draw(at: NSPoint(x: 12, y: 7))
+        NSColor.white.withAlphaComponent(0.96).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10).fill()
+        NSColor.black.withAlphaComponent(0.15).setStroke()
+        NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10).stroke()
+
+        // The middle holds a real picture, aspect-filled; without one, the file type's icon.
+        let content = rect.insetBy(dx: 7, dy: 14)
+        if let thumbnail {
+            aspectFill(thumbnail, in: content, radius: 5)
+        } else {
+            let type = UTType(FilePromiseDragger.fileType(for: entry)) ?? UTType.data
+            let icon = NSWorkspace.shared.icon(for: type)
+            let scale = min(content.width / icon.size.width, content.height / icon.size.height)
+            let fitted = NSSize(width: icon.size.width * scale, height: icon.size.height * scale)
+            icon.draw(
+                in: NSRect(x: content.midX - fitted.width / 2, y: content.midY - fitted.height / 2, width: fitted.width, height: fitted.height),
+                from: .zero, operation: .sourceOver, fraction: 1
+            )
+        }
+
+        if let badge {
+            let text = NSAttributedString(string: "\(badge)", attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ])
+            let width = ceil(text.size().width) + 14
+            let chip = NSRect(x: rect.maxX - width - 5, y: rect.minY + 5, width: width, height: 18)
+            NSColor.black.withAlphaComponent(0.72).setFill()
+            NSBezierPath(roundedRect: chip, xRadius: 9, yRadius: 9).fill()
+            text.draw(at: NSPoint(x: chip.midX - text.size().width / 2, y: chip.midY - text.size().height / 2))
+        }
         image.unlockFocus()
         return image
+    }
+
+    /// Draws the picture covering the rectangle, cropped to its centre, corners rounded.
+    private static func aspectFill(_ image: NSImage, in rect: NSRect, radius: CGFloat) {
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
+        let scale = max(rect.width / image.size.width, rect.height / image.size.height)
+        let covering = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(
+            in: NSRect(x: rect.midX - covering.width / 2, y: rect.midY - covering.height / 2, width: covering.width, height: covering.height),
+            from: .zero, operation: .sourceOver, fraction: 1
+        )
+        NSGraphicsContext.restoreGraphicsState()
     }
 }

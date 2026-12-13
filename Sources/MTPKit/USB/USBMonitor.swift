@@ -53,7 +53,7 @@ public final class USBMonitor: @unchecked Sendable {
         let thread = Thread { [weak self] in
             self?.loop(generation: myGeneration)
         }
-        thread.name = "macmtp.usb-monitor"
+        thread.name = "maccopy.usb-monitor"
         self.thread = thread
         lock.unlock()
         thread.start()

@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Observation
 import ServiceManagement
 
@@ -6,7 +7,7 @@ import MTPKit
 import SupportKit
 import TransferKit
 
-/// Everything the MacMTP window shows: the connection, the phone's folders, the transfers and
+/// Everything the MacCopy window shows: the connection, the phone's folders, the transfers and
 /// the photo import. Runs against the real USB bus, or a scripted phone in tests.
 @MainActor
 @Observable
@@ -44,7 +45,11 @@ public final class AppModel {
     public private(set) var entries: [PhoneObject] = []
     public private(set) var isListing = false
     public private(set) var listingError: String?
-    public var selection: Set<UInt32> = []
+    public var selection: Set<UInt32> = [] {
+        // Every way the selection changes ends here, so the pictures for the drag cards are
+        // quietly readied as soon as files are picked.
+        didSet { prefetchSelectionThumbnails() }
+    }
 
     // MARK: Transfers
 
@@ -86,7 +91,7 @@ public final class AppModel {
         let number = info?["CFBundleShortVersionString"] as? String
         let date = info?["CFBundleVersion"] as? String
         guard Bundle.main.bundleURL.pathExtension == "app", let number, !number.isEmpty else {
-            return "0.3.0 (2026-12-12)"
+            return "0.4.0 (2026-12-12)"
         }
         return date.map { "\(number) (\($0))" } ?? number
     }()
@@ -281,6 +286,15 @@ public final class AppModel {
         return [root] + path.map(\.name)
     }
 
+    /// The popup-menu title for saving files, matched to how many are selected.
+    public static func saveMenuTitle(count: Int, firstName: String?) -> String {
+        switch count {
+        case 1: return "Save “\(firstName ?? "file")” to Folder…"
+        case let n where n > 1: return "Save \(n) Files to Folder…"
+        default: return "Save Everything in This Folder…"
+        }
+    }
+
     private static func comesBefore(_ lhs: PhoneObject, _ rhs: PhoneObject) -> Bool {
         if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
         return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
@@ -378,6 +392,57 @@ public final class AppModel {
     /// Returns once nothing is being copied, as when a person is about to quit or a test is checking.
     public func waitUntilTransfersFinish(timeout: TimeInterval = 120) async -> Bool {
         await queue.waitUntilIdle(timeout: timeout)
+    }
+
+    // MARK: Drag pictures
+
+    /// Pictures for the drag cards, fetched ahead of the drag so it can show real photos. Keyed
+    /// by the file's fingerprint, so a refresh or a reconnect keeps what's already fetched.
+    private var thumbnails: [String: NSImage] = [:]
+    private var thumbnailFetchGeneration = 0
+
+    /// The picture to put on a drag card for this file, when one has been fetched.
+    public func thumbnail(for entry: PhoneObject) -> NSImage? {
+        thumbnails[entry.fingerprint]
+    }
+
+    /// Fetches the phone's thumbnail for each selected file in the background, so picking files
+    /// quietly readies their pictures for a drag. Never competes with transfers: while the queue
+    /// is running, fetching waits, and a drag falls back to the file type's icon instead.
+    public func prefetchSelectionThumbnails() {
+        thumbnailFetchGeneration += 1
+        let generation = thumbnailFetchGeneration
+        let wanted = FilePromiseDragger.draggableEntries(entries, selection: selection)
+            .filter { thumbnails[$0.fingerprint] == nil }
+        guard !wanted.isEmpty else { return }
+        Task { [weak self] in
+            for entry in wanted {
+                guard let self, self.thumbnailFetchGeneration == generation else { return }
+                if let image = await self.fetchThumbnail(for: entry) {
+                    self.thumbnails[entry.fingerprint] = image
+                }
+            }
+        }
+    }
+
+    private func fetchThumbnail(for entry: PhoneObject) async -> NSImage? {
+        guard let session else { return nil }
+        let items = await queue.items
+        guard !items.contains(where: { $0.state.isRunning }) else { return nil }
+        guard let prefix = try? await session.readPrefix(of: entry, maxBytes: 256_000), !prefix.isEmpty else { return nil }
+        return Self.downsampledImage(from: prefix, to: 96)
+    }
+
+    /// Decodes picture data to a small image for a drag card.
+    private static func downsampledImage(from data: Data, to pixels: Int) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 
     public func cancel(_ entry: QueueEntry) { Task { await queue.cancel(id: entry.id) } }

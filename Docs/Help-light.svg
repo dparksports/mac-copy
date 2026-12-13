@@ -10,7 +10,7 @@
     .glyphfill { fill: #007AFF; }
   </style>
 
-  <text class="h1" x="40" y="52">When the phone won't connect, MacMTP says why</text>
+  <text class="h1" x="40" y="52">When the phone won't connect, MacCopy says why</text>
   <text class="h2" x="40" y="82">Each hint comes with the steps to take, and opens the matching Settings pane where one helps.</text>
 
   <!-- Locked -->
@@ -37,7 +37,7 @@
   <rect class="glyph" x="85" y="383" width="17" height="17" rx="3"/>
   <rect class="glyph" x="94" y="389" width="17" height="17" rx="3"/>
   <text class="name" x="144" y="388">Another app has it</text>
-  <text class="sub" x="144" y="416">MacMTP names the app holding</text>
+  <text class="sub" x="144" y="416">MacCopy names the app holding</text>
   <text class="sub" x="144" y="438">the phone — quit it and replug.</text>
 
   <!-- Not answering -->
@@ -49,5 +49,5 @@
   <text class="sub" x="604" y="416">Skip hubs; try another cable</text>
   <text class="sub" x="604" y="438">or port, then replug.</text>
 
-  <text class="sub" x="40" y="500">macmtp scan says the same from a terminal, before any transfer is attempted.</text>
+  <text class="sub" x="40" y="500">maccopy scan says the same from a terminal, before any transfer is attempted.</text>
 </svg>

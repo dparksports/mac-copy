@@ -388,7 +388,7 @@ public final class SimulatedPhone: @unchecked Sendable {
         let thread = Thread { [weak self] in
             self?.responderLoop(link)
         }
-        thread.name = "macmtp.simulated-phone"
+        thread.name = "maccopy.simulated-phone"
         thread.start()
         return SimulatedPhoneTransport(link: link, phone: self)
     }

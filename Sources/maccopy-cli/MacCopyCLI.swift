@@ -4,22 +4,22 @@ import MTPKit
 import SupportKit
 import TransferKit
 
-/// The command-line face of MacMTP: what's on the bus, what's on the phone, and moving files.
+/// The command-line face of MacCopy: what's on the bus, what's on the phone, and moving files.
 ///
-///     macmtp scan                       What's on the USB bus, and what to do about it
-///     macmtp list [path]                What's in a folder on the phone; the top level by default
-///     macmtp pull <path>... [--to DIR]  Copy files or folders from the phone to this Mac
-///     macmtp push <file>... <folder>    Copy files or folders onto the phone
-///     macmtp diagnostics [--output F]   A report to send when something isn't working
-///     macmtp demo <command>             The same commands against a simulated phone
-///     macmtp help
+///     maccopy scan                       What's on the USB bus, and what to do about it
+///     maccopy list [path]                What's in a folder on the phone; the top level by default
+///     maccopy pull <path>... [--to DIR]  Copy files or folders from the phone to this Mac
+///     maccopy push <file>... <folder>    Copy files or folders onto the phone
+///     maccopy diagnostics [--output F]   A report to send when something isn't working
+///     maccopy demo <command>             The same commands against a simulated phone
+///     maccopy help
 ///
 /// Options that apply to more than one command:
 ///
 ///     --verbose              Show what's said to the phone, on standard error
 ///     --on-collision POLICY  keep (the default), overwrite, skip or skip-if-same
 @main
-struct MacMTPCLI {
+struct MacCopyCLI {
     static func main() async {
         let arguments = Arguments.parse(CommandLine.arguments.dropFirst())
         let log = DiagnosticsLog(echoToStderr: arguments.flag("verbose"))
@@ -33,7 +33,7 @@ struct MacMTPCLI {
             case "diagnostics": try await diagnostics(arguments, log: log)
             case "demo": try await demo(arguments, log: log)
             case "help", "--help", "-h", "": usage()
-            default: throw Failure("Unknown command \"\(arguments.command)\". Run `macmtp help` for the list.")
+            default: throw Failure("Unknown command \"\(arguments.command)\". Run `maccopy help` for the list.")
             }
         } catch let failure as Failure {
             fputs(failure.description, stderr)
@@ -151,7 +151,7 @@ struct MacMTPCLI {
         }
         if devices.contains(where: \.isUsablePhone) {
             print()
-            print("Ready. Try `macmtp list`.")
+            print("Ready. Try `maccopy list`.")
         }
     }
 
@@ -189,7 +189,7 @@ struct MacMTPCLI {
 
     static func pull(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
         guard !arguments.positional.isEmpty else {
-            throw Failure("Say what to pull, such as `macmtp pull DCIM/Camera`.")
+            throw Failure("Say what to pull, such as `maccopy pull DCIM/Camera`.")
         }
         let destination = URL(fileURLWithPath: arguments.option("to") ?? ".", isDirectory: true).standardizedFileURL
         var options = TransferQueue.Options()
@@ -239,7 +239,7 @@ struct MacMTPCLI {
     /// The only command that writes to the phone.
     static func push(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
         guard arguments.positional.count >= 2 else {
-            throw Failure("Say what to push and where, such as `macmtp push photo.jpg DCIM/Camera`. The folder comes last.")
+            throw Failure("Say what to push and where, such as `maccopy push photo.jpg DCIM/Camera`. The folder comes last.")
         }
         let target = arguments.positional.last.map { $0.split(separator: "/").map(String.init) } ?? []
         let sources = arguments.positional.dropLast()
@@ -289,7 +289,7 @@ struct MacMTPCLI {
     /// Removes files or folders from the phone. Folders go with everything inside them.
     static func rm(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
         guard !arguments.positional.isEmpty else {
-            throw Failure("Say what to remove, such as `macmtp rm Download/notes.txt`.")
+            throw Failure("Say what to remove, such as `maccopy rm Download/notes.txt`.")
         }
         try await withPhone(source, log: log) { session in
             announce(session, source: source)
@@ -331,7 +331,7 @@ struct MacMTPCLI {
             flags: arguments.flags
         )
         guard ["list", "pull", "push"].contains(rest.command) else {
-            throw Failure("Usage: `macmtp demo list [path]`, `demo pull <path> --to DIR` or `demo push <file> <folder>`.")
+            throw Failure("Usage: `maccopy demo list [path]`, `demo pull <path> --to DIR` or `demo push <file> <folder>`.")
         }
         print("Using a simulated Android phone with sample photos on it.")
         print()
@@ -346,9 +346,9 @@ struct MacMTPCLI {
 
     static func usage() {
         print("""
-        macmtp — move photos and files between an Android phone and this Mac
+        maccopy — move photos and files between an Android phone and this Mac
 
-        Usage: macmtp <command> [arguments]
+        Usage: maccopy <command> [arguments]
 
           scan                        What's on the USB bus, and what to do about it
           list [path]                 What's in a folder on the phone; the top level by default
@@ -374,18 +374,18 @@ struct MacMTPCLI {
 
         Examples:
 
-          macmtp list                        The top level of the phone
-          macmtp list DCIM/Camera            The camera's photos
-          macmtp list --storage "SD card"    The top level of the SD card
-          macmtp pull DCIM/Camera            Copy them into ./DCIM/Camera
-          macmtp pull DCIM --to ~/Pictures   A whole folder, with everything inside it
-          macmtp push holiday.mp4 DCIM/Camera   A file onto the phone
+          maccopy list                        The top level of the phone
+          maccopy list DCIM/Camera            The camera's photos
+          maccopy list --storage "SD card"    The top level of the SD card
+          maccopy pull DCIM/Camera            Copy them into ./DCIM/Camera
+          maccopy pull DCIM --to ~/Pictures   A whole folder, with everything inside it
+          maccopy push holiday.mp4 DCIM/Camera   A file onto the phone
         """)
     }
 
     // MARK: Helpers
 
-    static let version = "0.3.0 (2026-12-12)"
+    static let version = "0.4.0 (2026-12-12)"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }

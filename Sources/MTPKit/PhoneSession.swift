@@ -131,7 +131,7 @@ public actor PhoneSession {
         log: DiagnosticsLog = .shared
     ) throws -> PhoneSession {
         let connection = MTPConnection(transport: transport, quirks: quirks, log: log)
-        let queue = DispatchQueue(label: "macmtp.mtp-session", qos: .userInitiated)
+        let queue = DispatchQueue(label: "maccopy.mtp-session", qos: .userInitiated)
         var effective = quirks
         let info: MTPDeviceInfo
         do {
@@ -198,7 +198,7 @@ public actor PhoneSession {
                 }
             }
         }
-        thread.name = "macmtp.mtp-events"
+        thread.name = "maccopy.mtp-events"
         thread.start()
     }
 
@@ -524,7 +524,7 @@ public actor PhoneSession {
     }
 
     /// Finds a folder from its path, creating the levels that are missing. For a folder the app
-    /// uploads into, such as "Download/MacMTP", which needn't exist beforehand.
+    /// uploads into, such as "Download/MacCopy", which needn't exist beforehand.
     @discardableResult
     public func ensureFolder(atPath path: String, storage: UInt32 = PhoneStorage.primary) async throws -> PhoneObject {
         let storage = try await resolvedStorage(storage)

@@ -94,7 +94,7 @@ public enum QuirksSignatureError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unreadable: return "The quirks table isn't in a form this version can read."
-        case .notSignedProperly: return "The quirks table wasn't signed with the key MacMTP trusts, so it was ignored."
+        case .notSignedProperly: return "The quirks table wasn't signed with the key MacCopy trusts, so it was ignored."
         }
     }
 }

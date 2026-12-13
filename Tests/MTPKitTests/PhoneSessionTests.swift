@@ -374,7 +374,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let destination = directory.appendingPathComponent("slow.jpg")
 
-        try await withSession(on: phone, log: DiagnosticsLog(echoToStderr: ProcessInfo.processInfo.environment["MACMTP_TRACE"] != nil)) { session in
+        try await withSession(on: phone, log: DiagnosticsLog(echoToStderr: ProcessInfo.processInfo.environment["MACCOPY_TRACE"] != nil)) { session in
             let object = try await session.object(atPath: "DCIM/Camera/slow.jpg")
             let download = Task { try await session.download(object, to: destination) }
             let started = await waitUntil { fileSize(destination) > 0 }

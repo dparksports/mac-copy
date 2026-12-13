@@ -43,9 +43,9 @@ public enum DiagnosticsExport {
     public static func text(_ input: Input, volumeNames: [String]) -> String {
         var lines: [String] = []
         let generated = ISO8601DateFormatter()
-        lines.append("MacMTP diagnostics")
+        lines.append("MacCopy diagnostics")
         lines.append("Generated \(generated.string(from: Date()))")
-        lines.append("MacMTP \(input.appVersion) on \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        lines.append("MacCopy \(input.appVersion) on \(ProcessInfo.processInfo.operatingSystemVersionString)")
         lines.append("")
         lines.append("Account names, disk names and serial numbers are removed from this report. File names are not.")
         lines.append("")

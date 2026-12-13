@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import MTPKit
 import SupportKit
 import TransferKit
-@testable import MacMTPApp
+@testable import MacCopyApp
 
 /// Drives the app's model against a scripted bus and the simulated phone.
 @Suite @MainActor struct AppModelTests {
@@ -94,7 +94,7 @@ import TransferKit
         let phone = SimulatedPhone()
         let directory = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let indexFile = directory.appendingPathComponent("MacMTP/photos.json")
+        let indexFile = directory.appendingPathComponent("MacCopy/photos.json")
         let model = makeModel(phone: phone, photoIndexStore: PhotoIndexStore(fileURL: indexFile))
         model.start()
         defer { Task { await model.stop() } }
@@ -208,6 +208,28 @@ import TransferKit
         model.selection = Set(model.entries.map(\.handle))
         #expect(model.entries.count == 3)
         #expect(FilePromiseDragger.draggableEntries(model.entries, selection: model.selection).count == 3)
+    }
+
+    /// Picking a file readies its picture in the background, so the drag can show real photos.
+    @Test func pickingAFileFetchesItsPictureForTheDragCards() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        let photo = try #require(model.entries.first { $0.name == "IMG_0001.jpg" })
+
+        model.selection = [photo.handle]
+        let fetched = await eventually { model.thumbnail(for: photo) }
+        let image = try #require(fetched)
+        #expect(image.size.width > 0 && image.size.height > 0)
+    }
+
+    @Test func theSaveMenuNamesWhatIsSelected() {
+        #expect(AppModel.saveMenuTitle(count: 1, firstName: "IMG_0001.jpg") == "Save “IMG_0001.jpg” to Folder…")
+        #expect(AppModel.saveMenuTitle(count: 3, firstName: nil) == "Save 3 Files to Folder…")
+        #expect(AppModel.saveMenuTitle(count: 0, firstName: nil) == "Save Everything in This Folder…")
     }
 }
 

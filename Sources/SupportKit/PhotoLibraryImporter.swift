@@ -13,7 +13,7 @@ public enum PhotoLibraryImporter {
 
         public var errorDescription: String? {
             switch self {
-            case .notAllowed: return "MacMTP hasn't been allowed to add to your photo library."
+            case .notAllowed: return "MacCopy hasn't been allowed to add to your photo library."
             case .noFiles: return "There were no files to add."
             }
         }

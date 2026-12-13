@@ -28,11 +28,11 @@ public struct QueueStore: Sendable {
         self.log = log
     }
 
-    /// The store at ~/Library/Application Support/MacMTP/queue.json.
+    /// The store at ~/Library/Application Support/MacCopy/queue.json.
     public static func standard(log: DiagnosticsLog = .shared) -> QueueStore {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return QueueStore(fileURL: support.appendingPathComponent("MacMTP/queue.json"), log: log)
+        return QueueStore(fileURL: support.appendingPathComponent("MacCopy/queue.json"), log: log)
     }
 
     public func load() -> [Transfer] {

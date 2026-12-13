@@ -12,7 +12,7 @@ import TransferKit
 // and every binding here is built by hand with Binding(get:set:).
 
 @main
-struct MacMTPMain: App {
+struct MacCopyMain: App {
     let model = AppModel()
 
     var body: some Scene {
@@ -265,18 +265,16 @@ struct Browser: View {
             set: { model.selection = $0 }
         )) {
             ForEach(model.entries) { entry in
-                EntryRow(entry: entry)
-                    .tag(entry.handle)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        Task { await model.open(entry) }
-                    }
+                fileRow(entry)
             }
         }
         .listStyle(.inset)
         .background(FileDragSource(model: model))
-        .contextMenu(forSelectionType: UInt32.self) { _ in
-            Button("Download…") { Task { await model.downloadViaPanel() } }
+        .contextMenu(forSelectionType: UInt32.self) { handles in
+            let chosen = model.entries.filter { handles.contains($0.handle) }
+            Button(AppModel.saveMenuTitle(count: chosen.count, firstName: chosen.first?.name)) {
+                Task { await model.downloadViaPanel() }
+            }
             Divider()
             Button("Refresh") { Task { await model.refresh() } }
         } primaryAction: { handles in
@@ -284,6 +282,20 @@ struct Browser: View {
                 Task { await model.open(entry) }
             }
         }
+    }
+
+    private func fileRow(_ entry: PhoneObject) -> some View {
+        let isSelected = model.selection.contains(entry.handle)
+        return EntryRow(entry: entry, isSelected: isSelected)
+            .tag(entry.handle)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                Task { await model.open(entry) }
+            }
     }
 }
 
@@ -295,6 +307,7 @@ private extension String {
 
 struct EntryRow: View {
     let entry: PhoneObject
+    var isSelected = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -515,7 +528,7 @@ struct DiagnosticsSheet: View {
                 .keyboardShortcut(.defaultAction)
                 Button("Save Report…") {
                     let panel = NSSavePanel()
-                    panel.nameFieldStringValue = "MacMTP diagnostics.txt"
+                    panel.nameFieldStringValue = "MacCopy diagnostics.txt"
                     if panel.runModal() == .OK, let url = panel.url {
                         model.writeDiagnostics(to: url)
                     }
@@ -559,7 +572,7 @@ struct SettingsView: View {
                 ))
             }
             Section("General") {
-                Toggle("Open MacMTP when I log in", isOn: Binding(
+                Toggle("Open MacCopy when I log in", isOn: Binding(
                     get: { model.loginEnabled },
                     set: { model.setLoginItem($0) }
                 ))

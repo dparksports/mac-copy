@@ -10,17 +10,17 @@ import TransferKit
     @Test func takesOutWhatWouldIdentifyAPerson() {
         let text = """
         opened /Users/alice/Pictures/IMG_0001.jpg
-        wrote /var/folders/j9/9xj29wh56j32yhdjrk65p49m0000gn/T/macmtp-tests-123/x.macmtp-part
+        wrote /var/folders/j9/9xj29wh56j32yhdjrk65p49m0000gn/T/maccopy-tests-123/x.maccopy-part
         saved to /Volumes/Alice's Backup/photos
-        home is \(NSHomeDirectory())/Library/Application Support/MacMTP
+        home is \(NSHomeDirectory())/Library/Application Support/MacCopy
         serial ABCDEF0123 here, and abcdef0123 which is not one
         an ab, too short to be worth hiding
         """
         let redacted = DiagnosticsExport.redacting(text, serials: ["ABCDEF0123", "ab"], volumeNames: ["Alice's Backup", "Time Machine"])
         #expect(redacted.contains("/Users/<user>/Pictures/IMG_0001.jpg"))
-        #expect(redacted.contains("/var/folders/<temporary>/macmtp-tests-123/x.macmtp-part"))
+        #expect(redacted.contains("/var/folders/<temporary>/maccopy-tests-123/x.maccopy-part"))
         #expect(redacted.contains("/Volumes/<disk>/photos"))
-        #expect(redacted.contains("home is ~/Library/Application Support/MacMTP"))
+        #expect(redacted.contains("home is ~/Library/Application Support/MacCopy"))
         #expect(redacted.contains("serial <serial> here"))
         #expect(!redacted.contains("ABCDEF0123"))
         #expect(redacted.contains("abcdef0123"))
@@ -53,8 +53,8 @@ import TransferKit
             ),
             volumeNames: []
         )
-        #expect(text.hasPrefix("MacMTP diagnostics"))
-        #expect(text.contains("MacMTP 0.1.0 on"))
+        #expect(text.hasPrefix("MacCopy diagnostics"))
+        #expect(text.contains("MacCopy 0.1.0 on"))
         #expect(text.contains("USB devices: 1"))
         #expect(text.contains("open in ptpcamera"))
         #expect(text.contains("Connection: connected to Google Pixel 9 (pretend)"))
@@ -179,7 +179,7 @@ import TransferKit
         defer { try? FileManager.default.removeItem(at: directory) }
         let (secret, publicKey) = QuirksKeys.makePair()
         let verifier = QuirksVerifier(publicKey: publicKey)
-        let file = directory.appendingPathComponent("MacMTP/quirks.json")
+        let file = directory.appendingPathComponent("MacCopy/quirks.json")
         let log = DiagnosticsLog(echoToStderr: false)
         let issued = Date(timeIntervalSince1970: 1_767_225_600)
 

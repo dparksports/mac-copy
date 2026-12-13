@@ -76,7 +76,7 @@ public enum ConnectionIssue: Sendable, Equatable, Identifiable {
         case .folderKeptByAndroid:
             return "Since Android 11, phones don't let a computer look inside this folder, whichever app is asking."
         case .finderVolumeNotEnabled:
-            return "MacMTP can show the phone as a drive in Finder, but macOS keeps that switched off until you turn it on."
+            return "MacCopy can show the phone as a drive in Finder, but macOS keeps that switched off until you turn it on."
         }
     }
 
@@ -107,7 +107,7 @@ public enum ConnectionIssue: Sendable, Equatable, Identifiable {
             } else {
                 steps.append("Quit any other app that copies photos or files from the phone, such as Image Capture, Android File Transfer or OpenMTP.")
             }
-            steps.append("Nothing else is needed. MacMTP keeps trying and connects by itself as soon as the phone is free.")
+            steps.append("Nothing else is needed. MacCopy keeps trying and connects by itself as soon as the phone is free.")
             return steps
         case .phoneNotResponding:
             return [
@@ -135,7 +135,7 @@ public enum ConnectionIssue: Sendable, Equatable, Identifiable {
         case .finderVolumeNotEnabled:
             return [
                 "Open System Settings, then General, then Login Items & Extensions.",
-                "Find MacMTP among the extensions and switch it on.",
+                "Find MacCopy among the extensions and switch it on.",
                 "Unplug and replug the phone if it doesn't appear in Finder's sidebar.",
             ]
         }

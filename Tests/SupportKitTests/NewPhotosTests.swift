@@ -61,7 +61,7 @@ import SupportKit
         let restored = try JSONDecoder().decode(PhotoIndex.self, from: data)
         #expect(restored == index)
 
-        let store = PhotoIndexStore(fileURL: directory.appendingPathComponent("MacMTP/photos.json"))
+        let store = PhotoIndexStore(fileURL: directory.appendingPathComponent("MacCopy/photos.json"))
         store.save(index)
         let fromDisk = store.load()
         #expect(fromDisk == index)

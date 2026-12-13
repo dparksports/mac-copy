@@ -39,14 +39,14 @@ import Testing
         let before = phone.objectCount
         let session = try PhoneSession.open(transport: phone.makeTransport(), log: log)
         do {
-            let folder = try await session.ensureFolder(atPath: "Download/MacMTP/2026")
+            let folder = try await session.ensureFolder(atPath: "Download/MacCopy/2026")
             #expect(folder.isDirectory)
-            #expect(phone.contains(path: "Download/MacMTP/2026"))
+            #expect(phone.contains(path: "Download/MacCopy/2026"))
             // The "Download" that was already there was used, not duplicated.
             #expect(phone.objectCount == before + 2)
 
             // Asking again finds the same folder, whatever the case.
-            let again = try await session.ensureFolder(atPath: "download/macmtp/2026")
+            let again = try await session.ensureFolder(atPath: "download/maccopy/2026")
             #expect(again.handle == folder.handle)
             #expect(phone.objectCount == before + 2)
 
@@ -62,7 +62,7 @@ import Testing
     }
 }
 
-/// What the first real phone showed: https://github.com/dparksports/macmtp/releases/tag/v0.1.0
+/// What the first real phone showed: https://github.com/dparksports/maccopy/releases/tag/v0.1.0
 /// was built without one, and the first one attached had three things to teach.
 @Suite struct WhatARealPhoneTaughtTests {
     private let log = DiagnosticsLog(echoToStderr: false)

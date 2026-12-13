@@ -2,7 +2,7 @@
 //  CUSBTransport.h
 //  CUSBTransport
 //
-//  Thin IOKit layer for MacMTP: read-only USB enumeration, attach/detach
+//  Thin IOKit layer for MacCopy: read-only USB enumeration, attach/detach
 //  notification, and timed bulk transfers over one interface.
 //
 

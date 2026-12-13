@@ -1,58 +1,109 @@
-# MacMTP
+# MacCopy
 
-Move photos and files between an Android phone and a Mac over USB, from a native Mac app.
+Copy the photos, videos, downloads, PDFs and everything else on your Android phone to your
+Mac over a USB cable — and send files back. Nothing is installed on the phone: unlock it,
+choose file transfer, and it's ready. And nothing proprietary is needed on the Mac: MacCopy
+is free and open source, so you can read every line of it and build it yourself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Overview-dark.svg">
   <img src="Docs/Overview-light.svg" alt="A Mac and an Android phone joined by a USB cable: browsing and downloading one way, dropping files in to upload the other. Around them, four cards: a queue that waits for the phone, new-photos import, plain-language help when the phone won't connect, and a diagnostics report to send in.">
 </picture>
 
-MTP is the protocol Android phones already speak over USB for file transfer; cameras use it
-too. MacMTP speaks it directly, so nothing is installed on the phone: unlock it, choose file
-transfer, and the phone is ready to be read.
+## Why
 
-## How it fits together
+Your phone already knows how to hand its files over: when you plug it in and choose "file
+transfer", Android speaks a protocol called MTP over the cable. The Mac never learned to
+speak it. For years the answer was Google's Android File Transfer, which itself hasn't been
+updated in years, or your phone maker's own desktop app — closed, heavy, and built around
+their account, not around your files.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Docs/Layers-dark.svg">
-  <img src="Docs/Layers-light.svg" alt="A stack of layers, each talking only to the one below: the Android phone speaking MTP over USB; CUSBTransport, USB through IOKit in C; MTPKit, the engine, with a simulated phone for the tests; TransferKit, the connector and the resumable queue; SupportKit, help, diagnostics and the quirks table; and at the top MacMTP.app and the macmtp command-line tool.">
-</picture>
+MacCopy takes the other road. It speaks MTP itself, natively, so it needs no vendor software
+at all — not on the phone, which already speaks it, and not on the Mac, which you may build
+from this repository with Apple's free Command Line Tools, no account required. Your files
+go from the cable to your disk, and nowhere else. The app has no sign-in, shows no ads, and
+makes no network connections of its own; its diagnostics report, if you ever ask for one,
+redacts your personal details.
 
-- **MTPKit** — browsing, download, upload, folders, rename, move, delete, and the change
-  events a phone sends while it's connected. A hook for per-model quirks (`DeviceQuirks`),
-  and a simulated phone that follows Android's own MTP implementation, which is why the
-  tests need no hardware.
-- **TransferKit** — keeps a session open to whichever phone is attached and runs the queue:
-  staged downloads, collision policies, and a queue that's saved and survives a restart.
-- **SupportKit** — the help shown when connecting doesn't work, a diagnostics report with
-  personal details redacted, a per-model quirks table that only accepts signed updates, and
-  the photo index behind "New photos".
-- **MacMTP.app and macmtp** — the app and the command-line tool, on those same layers.
+## What you can do
 
-## Status
+- **Browse the phone** — its storages, folders and files, with sizes and dates, right in the
+  app's window.
+- **Copy to a folder you choose** — select what you want (or take a whole folder), pick the
+  destination, and watch the queue work. Right-click a selection for "Save to Folder…".
+- **Drag straight into Finder** — select photos and drag them onto a Finder folder or the
+  desktop: the drag shows a little stack of the actual pictures, Finder only asks where they
+  go, and the copies run through the queue. Folders can't be dragged out yet.
+- **Send files to the phone** — drop files onto the window, into the folder you're viewing.
+- **A queue that forgives** — progress, pause and resume, and if the phone is unplugged
+  mid-copy, it waits and carries on when the phone is back.
+- **Import new photos in one pass** — everything the Mac hasn't seen before, and nothing else.
+- **Help in plain language** when the phone won't connect, and a diagnostics report with your
+  serial numbers and folders redacted, if you ever need to ask for help.
+
+## Status: what's verified, and what isn't
 
 Working, and verified on one real phone: a Samsung SM-A426U1. Over a cable, against that
 phone: a session opens, both of its storages are listed, `DCIM/Camera` browses, a 3.5 MB photo
 comes across intact with its date preserved, a small file pushed to the phone reads back
 byte-for-byte the same and is removed again, and unplugging it is noticed while it happens.
 
-Selected files can also be dragged out of the window straight into Finder or the desktop, as
-file promises: Finder names the folder when the files are dropped, and the copies run through
-the queue like any download. Folders can't be dragged out yet.
-
-Everything else is tested against the simulated phone, not against hardware. **Other phone
-models are unverified.**
-
-Not in this release:
+Everything else is tested against a simulated Android phone, not against hardware. **Other
+phone models are unverified.** Not in this release yet:
 
 - **A Finder volume.** The phone is browsed inside the app, not in Finder. Mounting it there
   takes an FSKit file-system extension whose entitlements need a Developer ID and Apple's
   approval to sign.
+- **Dragging whole folders out** — folders copy with the save commands; only files drag out.
 - **Adding imported photos to the Photos library** is written and compiles, but has never
   been run.
 - **The app's windows** have been built and launched, but have not yet had a hands-on review.
 
-Releases are marked pre-release until more than one phone has been tried.
+Releases are marked pre-release until more than one phone has been tried — so for now, keep a
+copy of anything important until you've checked what came across.
+
+## Get it
+
+Download `MacCopy-<version>-macos-arm64.zip` from the
+[releases page](https://github.com/dparksports/macmtp/releases), unzip it, and move
+`MacCopy.app` to Applications.
+
+The app is signed ad hoc, not by Apple, so the first launch needs a nudge: right-click
+MacCopy.app and choose Open.
+
+## Read it, build it yourself
+
+That's what open source is for. Needs macOS 14 or later and Swift 6 — the free Command Line
+Tools are enough; no Xcode, no paid account, no App Store.
+
+    git clone https://github.com/dparksports/macmtp.git
+    cd macmtp
+    Scripts/ci.sh                    # build and test, debug and release: what passes before a release
+    swift test                       # the tests on their own
+    Scripts/make-app.sh              # MacCopy.app, in the repository's root folder
+    open MacCopy.app
+
+The tests need no phone: they drive a simulated Android phone that behaves the way Android's
+own MTP implementation does, down to packet boundaries. One test reads the real USB registry
+to check that attached devices are listed; it opens nothing. The app icon and the diagrams in
+this file are drawn by scripts in `Scripts/` and `Docs/`, so even those are inspectable.
+
+## How it fits together
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/Layers-dark.svg">
+  <img src="Docs/Layers-light.svg" alt="A stack of layers, each talking only to the one below: the Android phone speaking MTP over USB; CUSBTransport, USB through IOKit in C; MTPKit, the engine, with a simulated phone for the tests; TransferKit, the connector and the resumable queue; SupportKit, help, diagnostics and the quirks table; and at the top MacCopy.app and the maccopy command-line tool.">
+</picture>
+
+- **MTPKit** — browsing, download, upload, folders, rename, move, delete, and the change
+  events a phone sends while it's connected. A hook for per-model quirks (`DeviceQuirks`),
+  and the simulated phone the tests use.
+- **TransferKit** — keeps a session open to whichever phone is attached and runs the queue:
+  staged downloads, collision policies, and transfers that wait out an unplugged phone.
+- **SupportKit** — the help shown when connecting doesn't work, a diagnostics report with
+  personal details redacted, a per-model quirks table that only accepts signed updates, and
+  the photo index behind "New photos".
+- **MacCopy.app and maccopy** — the app and the command-line tool, on those same layers.
 
 ## If it doesn't connect
 
@@ -61,48 +112,23 @@ Releases are marked pre-release until more than one phone has been tried.
   <img src="Docs/Help-light.svg" alt="Four cards: the phone shares nothing — unlock it and allow access; file transfer is switched off — choose File transfer in the phone's notifications; another app has it — the app names which one, quit it and replug; the phone isn't answering — skip hubs, try another cable or port.">
 </picture>
 
-`macmtp scan` gives the same advice from a terminal, and `macmtp diagnostics` writes a report
+`maccopy scan` gives the same advice from a terminal, and `maccopy diagnostics` writes a report
 to send in. The report leaves out serial numbers, home and temporary folders, and the names
 of mounted disks; file names stay in, because a problem is usually about them, so read it
 before sending it to anyone.
 
-## Getting the app
-
-Each app release has `MacMTP-<version>.zip`. Unzip it and move `MacMTP.app` to Applications.
-
-The app is signed ad hoc, not by Apple, so the first launch needs a nudge: right-click
-MacMTP.app and choose Open. For any other phone than the one above, it's worth keeping a copy
-of what the app copies off the phone until you've checked it.
-
-## Building and testing
-
-Needs macOS 14 or later and Swift 6 (Command Line Tools or Xcode are both fine).
-
-    Scripts/ci.sh                    # build debug and release, then test: what has to pass before a release
-    Scripts/make-app.sh              # MacMTP.app, in the repository's root folder
-    Scripts/make-app.sh dist         # the same, without touching the one in the root folder
-    swift test                       # the tests on their own
-
-The tests need no phone: they drive MTPKit's simulated Android phone, which behaves the way
-Android's own MTP implementation does, down to packet boundaries. One test reads the real USB
-registry to check that attached devices are listed; it opens nothing.
-
-`Scripts/make-icon.swift` draws the app icon — a phone, a laptop and two arrows, on Apple's
-macOS icon grid — and packs it with `iconutil`; the packed `.icns` is committed, so building
-the app doesn't redraw it. The diagrams above live in `Docs/`, in light and dark versions.
-
 ## The command-line tool
 
-    swift build -c release --product macmtp
+    swift build -c release --product maccopy
 
-    .build/release/macmtp scan                      What's on the USB bus, and what to do about it
-    .build/release/macmtp list                      The top level of the phone
-    .build/release/macmtp list DCIM/Camera          The camera's photos
-    .build/release/macmtp list --storage "SD card"  The top level of the SD card
-    .build/release/macmtp pull DCIM/Camera --to ~/Pictures
-    .build/release/macmtp push holiday.mp4 DCIM/Camera
-    .build/release/macmtp diagnostics               A report to send when something isn't working
-    .build/release/macmtp demo list                 The same, against a simulated phone
+    .build/release/maccopy scan                      What's on the USB bus, and what to do about it
+    .build/release/maccopy list                      The top level of the phone
+    .build/release/maccopy list DCIM/Camera          The camera's photos
+    .build/release/maccopy list --storage "SD card"  The top level of the SD card
+    .build/release/maccopy pull DCIM/Camera --to ~/Pictures
+    .build/release/maccopy push holiday.mp4 DCIM/Camera
+    .build/release/maccopy diagnostics               A report to send when something isn't working
+    .build/release/maccopy demo list                 The same, against a simulated phone
 
 `push` and `rm` are the only commands that write to the phone. The phone has to be unlocked
 with file transfer switched on, and the first time Android asks whether to allow it.
@@ -113,8 +139,8 @@ with file transfer switched on, and the first time Android asks whether to allow
     Sources/MTPKit          USB device discovery, the MTP engine, the phone session, the simulator
     Sources/TransferKit     Phone connector, transfer queue, saved queue
     Sources/SupportKit      Connection help, diagnostics report, signed quirks table, photo index
-    Sources/macmtp-cli      The command-line tool
-    Sources/MacMTPApp       The app
+    Sources/maccopy-cli     The command-line tool
+    Sources/MacCopyApp      The app
     Tests/                  Swift Testing suites for each of the above
     Scripts/                ci.sh, make-app.sh, make-icon.swift
     Docs/                   The diagrams above, light and dark

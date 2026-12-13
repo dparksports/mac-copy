@@ -15,11 +15,11 @@
 
   <!-- The two front ends -->
   <rect class="appcard" x="240" y="110" width="232" height="80" rx="16"/>
-  <text class="name" x="264" y="142">MacMTP.app</text>
+  <text class="name" x="264" y="142">MacCopy.app</text>
   <text class="sub" x="264" y="166">browse · upload · import</text>
 
   <rect class="appcard" x="488" y="110" width="232" height="80" rx="16"/>
-  <text class="name" x="512" y="142">macmtp</text>
+  <text class="name" x="512" y="142">maccopy</text>
   <text class="sub" x="512" y="166">the same, from a terminal</text>
 
   <rect class="card" x="240" y="204" width="480" height="80" rx="16"/>

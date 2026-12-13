@@ -81,7 +81,7 @@ public struct Transfer: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Uploads a local file into a folder on the phone, given as a path such as
-    /// ["Download", "MacMTP"]. Folders that are missing get created.
+    /// ["Download", "MacCopy"]. Folders that are missing get created.
     public static func upload(_ source: URL, to folderPath: [String], storageID: UInt32 = PhoneStorage.primary) -> Transfer {
         let reference = PhoneFileReference(
             storageID: storageID,

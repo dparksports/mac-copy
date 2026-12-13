@@ -39,7 +39,7 @@ import TransferKit
 
     /// Files a failed or cancelled transfer might have left in `directory`.
     private func leftovers(in directory: URL) throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".macmtp-part") }
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".maccopy-part") }
     }
 
     private func addSlowPhoto(to phone: SimulatedPhone, bytes: Int = 1_500_000, delay: TimeInterval = 0.02) -> Data {
@@ -191,15 +191,15 @@ import TransferKit
 
         try await withQueue(on: phone) { queue, _ in
             await queue.add([
-                .upload(directory.appendingPathComponent("first.txt"), to: ["Download", "MacMTP"]),
-                .upload(directory.appendingPathComponent("second.txt"), to: ["Download", "MacMTP"]),
+                .upload(directory.appendingPathComponent("first.txt"), to: ["Download", "MacCopy"]),
+                .upload(directory.appendingPathComponent("second.txt"), to: ["Download", "MacCopy"]),
             ])
             let idle = await queue.waitUntilIdle()
             #expect(idle)
         }
-        #expect(phone.data(atPath: "Download/MacMTP/first.txt") == Data("first".utf8))
-        #expect(phone.data(atPath: "Download/MacMTP/second.txt") == Data("second".utf8))
-        #expect(phone.contains(path: "Download/MacMTP"))
+        #expect(phone.data(atPath: "Download/MacCopy/first.txt") == Data("first".utf8))
+        #expect(phone.data(atPath: "Download/MacCopy/second.txt") == Data("second".utf8))
+        #expect(phone.contains(path: "Download/MacCopy"))
     }
 
     /// Runs one upload of `source` into the phone's Download folder under `policy`. The phone
@@ -280,6 +280,9 @@ import TransferKit
         defer { try? FileManager.default.removeItem(at: directory) }
 
         try await withQueue(on: phone) { queue, session in
+            // Queued while paused, so nothing can run before the files have gone missing;
+            // otherwise a fast download finishes before the phone can lose its file.
+            await queue.pause()
             let notes = try await session.object(atPath: "Download/notes.txt")
             await queue.add(.download(notes, in: ["Download"], to: directory.appendingPathComponent("notes.txt")))
 
@@ -291,6 +294,7 @@ import TransferKit
             // Taken off the phone by something on it since the folder was listed.
             phone.removeFile(atPath: "Download/notes.txt")
 
+            await queue.resume()
             _ = await queue.waitUntilIdle()
             let first = await state(queue)
             let second = await state(queue, at: 1)
@@ -473,7 +477,7 @@ import TransferKit
         // The file a download was writing when the app was killed.
         let photos = directory.appendingPathComponent("photos")
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
-        let halfWritten = photos.appendingPathComponent(".\(unfinished.id.uuidString.prefix(8)).macmtp-part")
+        let halfWritten = photos.appendingPathComponent(".\(unfinished.id.uuidString.prefix(8)).maccopy-part")
         try Data("half a photo".utf8).write(to: halfWritten)
 
         let second = TransferQueue(store: store, log: log)

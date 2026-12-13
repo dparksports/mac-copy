@@ -424,7 +424,7 @@ public actor TransferQueue {
     /// transfer rather than the file: the final name isn't known until the download is done,
     /// and a leftover from an interrupted run has to be findable without it.
     private static func temporaryFile(for id: UUID, beside destination: URL) -> URL {
-        destination.deletingLastPathComponent().appendingPathComponent(".\(id.uuidString.prefix(8)).macmtp-part")
+        destination.deletingLastPathComponent().appendingPathComponent(".\(id.uuidString.prefix(8)).maccopy-part")
     }
 
     /// Puts a finished download in place in one step, so nothing ever sees a half-written file.

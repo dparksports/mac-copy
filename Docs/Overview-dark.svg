@@ -12,7 +12,7 @@
   </style>
 
   <text class="h1" x="40" y="52">Photos and files, over the cable you already have</text>
-  <text class="h2" x="40" y="82">MacMTP speaks the phone's own file-transfer protocol, straight over USB. Nothing is installed on the phone.</text>
+  <text class="h2" x="40" y="82">MacCopy speaks the phone's own file-transfer protocol, straight over USB. Nothing is installed on the phone.</text>
 
   <!-- The Mac -->
   <rect class="card" x="40" y="110" width="300" height="250" rx="18"/>
