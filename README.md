@@ -65,7 +65,7 @@ copy of anything important until you've checked what came across.
 ## Get it
 
 Download `MacCopy-<version>-macos-arm64.zip` from the
-[releases page](https://github.com/dparksports/macmtp/releases), unzip it, and move
+[releases page](https://github.com/dparksports/mac-copy/releases), unzip it, and move
 `MacCopy.app` to Applications.
 
 The app is signed ad hoc, not by Apple, so the first launch needs a nudge: right-click
@@ -76,8 +76,8 @@ MacCopy.app and choose Open.
 That's what open source is for. Needs macOS 14 or later and Swift 6 — the free Command Line
 Tools are enough; no Xcode, no paid account, no App Store.
 
-    git clone https://github.com/dparksports/macmtp.git
-    cd macmtp
+    git clone https://github.com/dparksports/mac-copy.git
+    cd mac-copy
     Scripts/ci.sh                    # build and test, debug and release: what passes before a release
     swift test                       # the tests on their own
     Scripts/make-app.sh              # MacCopy.app, in the repository's root folder
