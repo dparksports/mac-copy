@@ -22,6 +22,14 @@ struct MacCopyMain: App {
                 .onAppear { model.start() }
         }
         .windowResizability(.contentMinSize)
+        .commands {
+            // Where Select All lives on the Mac. ⌘A itself is left to the system: whichever
+            // thing has focus — the file list or a text field in a panel — keeps its own.
+            CommandGroup(after: .textEditing) {
+                Button("Select All Files") { model.selectAllVisible() }
+                    .disabled(!model.diagnosis.isReady || model.showingPlaces)
+            }
+        }
 
         Settings {
             SettingsView(model: model)
@@ -282,7 +290,7 @@ struct Browser: View {
 
             Divider()
 
-            if !model.showingPlaces, !model.selection.isEmpty {
+            if !model.showingPlaces {
                 selectionBar
                 Divider()
             }
@@ -303,26 +311,37 @@ struct Browser: View {
         model.showingPlaces ? model.places.isEmpty : model.entries.isEmpty
     }
 
-    /// The strip above the list while files are picked: how many, how big, and the one-button
-    /// way to queue them all for download. This is what makes pre-selecting several files —
-    /// ⌘-click to add, ⇧-click for a run — worth doing: the download carries the whole pick.
-    private var selectionBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(Color.accentColor)
-            Text(model.selectionSummary)
-                .font(.callout)
-                .monospacedDigit()
-            Spacer()
-            Button("Clear") { model.selection = [] }
-                .help("Deselect every file.")
-            Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
-                Task { await model.downloadViaPanel() }
+    /// The strip above the list. With nothing picked it teaches the standard picks; once
+    /// files are picked it says how many and how big, with the one-button way to queue the
+    /// whole pick for download.
+    @ViewBuilder private var selectionBar: some View {
+        if model.selection.isEmpty {
+            HStack(spacing: 6) {
+                Text("⌘-click files to pick them one at a time, ⇧-click for a run of files. With nothing picked, saving copies the whole folder.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+        } else {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                Text(model.selectionSummary)
+                    .font(.callout)
+                    .monospacedDigit()
+                Spacer()
+                Button("Clear") { model.selection = [] }
+                    .help("Deselect every file.")
+                Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
+                    Task { await model.downloadViaPanel() }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Color.accentColor.opacity(0.07))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(Color.accentColor.opacity(0.07))
     }
 
     private var emptyDescription: String {
@@ -400,9 +419,10 @@ struct Browser: View {
                     )
             )
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                Task { await model.open(entry) }
-            }
+        // Clicks are left entirely to the List, so the standard picks work: plain click
+        // replaces the pick, ⌘-click adds or removes one file, ⇧-click takes a run, ⌘A takes
+        // everything. A tap gesture here is redundant with the context menu's double-click
+        // action and is known to fight the List's selection on macOS.
     }
 }
 

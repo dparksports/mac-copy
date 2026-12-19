@@ -91,6 +91,13 @@ public final class AppModel {
         entries.filter { selection.contains($0.handle) }
     }
 
+    /// Picks every file and folder on screen (the Edit menu's Select All Files). The places
+    /// screen of simple mode has nothing to pick.
+    public func selectAllVisible() {
+        guard !showingPlaces, !entries.isEmpty else { return }
+        selection = Set(entries.map(\.handle))
+    }
+
     /// "3 selected · 125.4 MB" for the selection strip. With any picked file's size unknown,
     /// just the count is shown, since one unknown makes the total unknown too.
     public var selectionSummary: String {
@@ -203,7 +210,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.18"
+            return "2026.12.18.1"
         }
         return number
     }()

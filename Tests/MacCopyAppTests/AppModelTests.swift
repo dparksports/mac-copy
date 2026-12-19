@@ -320,6 +320,56 @@ import TransferKit
         }
     }
 
+    // MARK: The standard multi-selection picks
+
+    /// Select All picks every file and folder on screen, and the strip's summary follows.
+    @Test func selectAllPicksEverythingOnScreen() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        #expect(model.entries.count == 11)
+
+        // One file picked first, the way ⌘-clicking would leave things, then Select All.
+        model.selection = [model.entries[0].handle]
+        model.selectAllVisible()
+        #expect(model.selection == Set(model.entries.map(\.handle)))
+        #expect(model.selectionSummary.hasPrefix("11 selected"))
+
+        // On the places screen there is nothing to pick, and Select All leaves it alone.
+        await model.goUp()
+        model.browseMode = .simple
+        let onPlaces = await eventually { model.showingPlaces && !model.places.isEmpty }
+        #expect(onPlaces)
+        model.selectAllVisible()
+        #expect(model.selection.isEmpty)
+    }
+
+    /// With nothing picked, saving copies the whole folder — the behaviour the pick hint
+    /// in the strip promises.
+    @Test func downloadingWithNothingPickedCopiesEverythingOnScreen() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        #expect(model.selection.isEmpty)
+
+        let destination = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        await model.downloadSelection(to: destination)
+        _ = await model.waitUntilTransfersFinish()
+
+        let landed = try FileManager.default.contentsOfDirectory(atPath: destination.path)
+        #expect(Set(landed) == Set(model.entries.map(\.name)))
+        for entry in model.entries {
+            #expect(try Data(contentsOf: destination.appendingPathComponent(entry.name)) == phone.data(atPath: ["DCIM", "Camera", entry.name].joined(separator: "/")))
+        }
+    }
+
     // MARK: Simple mode: places
 
     @Test func simpleModeOffersThePlacesThisPhoneHas() async throws {
