@@ -269,7 +269,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.18.3"
+            return "2026.12.18.4"
         }
         return number
     }()
@@ -334,6 +334,13 @@ public final class AppModel {
                 }
                 self.updateDiagnosis()
                 self.refreshDockProgress()
+                // Thumbnail fetching steps aside while copies run; this is where it starts
+                // again, so pictures for the rest of the list arrive once the cable is free.
+                let running = items.contains { $0.state.isRunning }
+                if self.thumbnailFetchPausedForTransfers, !running {
+                    self.prefetchListThumbnails()
+                }
+                self.thumbnailFetchPausedForTransfers = running
             }
         }
     }
@@ -755,13 +762,22 @@ public final class AppModel {
         guard !items.contains(where: { $0.state.isRunning }) else { return nil }
         // The safe fetch only: a list of pictures is never worth the kind of read that has
         // to be abandoned part-way.
-        guard let data = try? await session.readThumbnail(of: entry), !data.isEmpty else { return nil }
-        return Self.downsampledImage(from: data, to: 96)
+        guard let thumbnail = try? await session.readThumbnail(of: entry), !thumbnail.data.isEmpty else { return nil }
+        let image = Self.downsampledImage(from: thumbnail.data, fromFileStart: thumbnail.fromFileStart)
+        if image == nil {
+            // The bytes arrived but wouldn't decode; the diagnostics report says so, since
+            // some phones send their thumbnails in shapes of their own.
+            log.debug("app", "No picture from \(entry.name): \(thumbnail.data.count) bytes\(thumbnail.fromFileStart ? ", start of file" : ", whole")")
+        }
+        return image
     }
 
     /// One counter per fetching kind, so picking files doesn't stop the list's own fetching,
     /// and going to another folder doesn't wait on either.
     private var listThumbnailGeneration = 0
+    /// Whether the last queue report had a copy under way, so the moment the cable frees
+    /// can be noticed.
+    private var thumbnailFetchPausedForTransfers = false
 
     /// Fetches pictures for the images in the list — and any movie the phone keeps a frame
     /// for — one at a time, so every row can show the file itself. Runs behind everything
@@ -785,11 +801,18 @@ public final class AppModel {
         }
     }
 
-    /// Decodes picture data to a small image for a drag card.
-    private static func downsampledImage(from data: Data, to pixels: Int) -> NSImage? {
+    /// Decodes picture data to a small image for a row or drag card.
+    ///
+    /// When `fromFileStart`, the data is only the beginning of a bigger picture: it holds the
+    /// picture's own embedded thumbnail whole, but the picture itself in part — and scaling a
+    /// part-decoded picture fills everything undecoded with grey. So a file's start decodes
+    /// from the embedded thumbnail, while whole data (the phone's own thumbnail, or a small
+    /// file) is scaled from the picture itself.
+    static func downsampledImage(from data: Data, fromFileStart: Bool = false, to pixels: Int = 96) -> NSImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailFromImageAlways: !fromFileStart,
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: fromFileStart,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: pixels,
         ]

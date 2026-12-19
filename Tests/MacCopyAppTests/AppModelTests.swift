@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
@@ -253,6 +254,80 @@ import TransferKit
         let video = try #require(model.entries.first(where: { $0.isVideo }))
         #expect(video.info.thumbSize == 0)
         #expect(model.thumbnail(for: video) == nil)
+    }
+
+    // MARK: Decoding the pictures
+
+    /// The start of a big photo holds its embedded thumbnail whole but the picture itself
+    /// only in part — and scaling a part-decoded picture fills everything undecoded with
+    /// grey, which is what grey squares in the list were. Data that is only the start of a
+    /// file must decode from the embedded thumbnail, and come out looking like the whole
+    /// picture.
+    @Test func theStartOfABigPhotoDecodesFromItsEmbeddedThumbnailNotAGreyHalf() throws {
+        let full = Self.makeBigJPEG(hue: 0.55)
+        #expect(full.count > 96_000)    // big enough that a 48 KB prefix cuts the picture mid-scan
+        let prefix = Data(full.prefix(48_000))
+
+        let reference = try #require(AppModel.downsampledImage(from: full, fromFileStart: false))
+        let fromStart = try #require(AppModel.downsampledImage(from: prefix, fromFileStart: true))
+
+        // Sampled colours of the start-of-file decode match the whole-file decode: nothing
+        // was filled in with grey. Points are fractions of the picture, since the thumbnail
+        // keeps the photo's shape (96 × 72, not 96 × 96).
+        for fraction in [CGPoint(x: 0.125, y: 0.5), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.875, y: 0.875)] {
+            let expected = Self.color(atFraction: fraction, in: reference)
+            let actual = Self.color(atFraction: fraction, in: fromStart)
+            #expect(abs(expected.red - actual.red) < 0.25)
+            #expect(abs(expected.green - actual.green) < 0.25)
+            #expect(abs(expected.blue - actual.blue) < 0.25)
+        }
+    }
+
+    /// A big, richly coloured photo: rich so JPEG can't shrink it under the prefix, big so
+    /// the prefix cuts it mid-scan, with a thumbnail embedded the way cameras do.
+    private static func makeBigJPEG(hue: CGFloat) -> Data {
+        let width = 2400, height = 1800
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let colors = [
+            CGColor(red: hue, green: 0.7, blue: 1 - hue, alpha: 1),
+            CGColor(red: 1 - hue, green: 0.3, blue: hue, alpha: 1),
+        ] as CFArray
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0, 1]) {
+            context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 0), end: CGPoint(x: width, y: height), options: [])
+        }
+        let image = context.makeImage()!
+        let output = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil)!
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 1.0,
+            kCGImageDestinationEmbedThumbnail: true,
+            // This SDK's Swift overlay doesn't expose the constant; the name is the key.
+            "kCGImageDestinationThumbnailMaxPixelSize" as CFString: 160,
+        ]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        CGImageDestinationFinalize(destination)
+        return output as Data
+    }
+
+    /// Reads one pixel of the picture, sRGB 0–1. The fraction is of the picture's own size,
+    /// so a 96 × 72 thumbnail samples as safely as a square one.
+    private static func color(atFraction fraction: CGPoint, in image: NSImage) -> (red: Double, green: Double, blue: Double) {
+        let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        let width = cg.width, height = cg.height
+        var buffer = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &buffer, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let x = min(width - 1, max(0, Int(fraction.x * Double(width))))
+        let y = min(height - 1, max(0, Int(fraction.y * Double(height))))
+        let offset = (y * width + x) * 4
+        return (Double(buffer[offset]) / 255, Double(buffer[offset + 1]) / 255, Double(buffer[offset + 2]) / 255)
     }
 
     @Test func theSaveMenuNamesWhatIsSelected() {

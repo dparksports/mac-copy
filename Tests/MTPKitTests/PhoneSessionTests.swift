@@ -318,17 +318,28 @@ import Testing
         }
     }
 
-    /// The list-row fetch comes from ranged reads or the phone's own thumbnail only — never
-    /// from starting a whole file to abandon it part-way, which is what makes `readPrefix`
-    /// unsafe to call for every file in a folder.
-    @Test func aThumbnailComesFromARangedReadWhenThePhoneAllowsIt() async throws {
+    /// The list-row fetch prefers the phone's own thumbnail, which arrives whole, and falls
+    /// back to the start of the file for files the phone keeps no picture of — saying so, so
+    /// the decoder knows the difference. It never starts a whole-file read it would have to
+    /// abandon part-way, which is what makes `readPrefix` unsafe to call for every file in a
+    /// folder.
+    @Test func aThumbnailPrefersThePhonesOwnAndFallsBackToTheFilesStart() async throws {
         let phone = SimulatedPhone(includeSampleContent: false)
         phone.addFile(atPath: "DCIM/Camera/IMG_0001.jpg", data: SimulatedMedia.image(as: .jpeg, width: 320, height: 240, hue: 0.3, taken: Date(timeIntervalSince1970: 0)), format: MTPObjectFormat.exifJPEG.rawValue)
+        phone.addFile(atPath: "DCIM/Camera/VID_20260106_101500.mp4", data: SimulatedMedia.pseudoRandomBytes(count: 50_000, seed: 9), format: MTPObjectFormat.mp4Container.rawValue)
         try await withSession(on: phone) { session in
             let photo = try await session.object(atPath: "DCIM/Camera/IMG_0001.jpg")
-            let data = try await session.readThumbnail(of: photo)
-            #expect(data?.isEmpty == false)
-            // The session is still in step afterwards.
+            let thumbnail = try await session.readThumbnail(of: photo)
+            #expect(thumbnail?.data.isEmpty == false)
+            #expect(thumbnail?.fromFileStart == false)    // the phone's own picture, whole
+
+            let movie = try await session.object(atPath: "DCIM/Camera/VID_20260106_101500.mp4")
+            // The movie is bigger than what's asked for, so the answer is only its start.
+            let start = try await session.readThumbnail(of: movie, maxBytes: 16_000)
+            #expect(start?.data.isEmpty == false)
+            #expect(start?.fromFileStart == true)         // the beginning of the file
+
+            // The session is still in step afterwards (the root lists the one folder).
             let remaining = try await names(in: session)
             #expect(remaining.count == 1)
         }
@@ -343,8 +354,8 @@ import Testing
         try await withSession(on: phone) { session in
             let movie = try await session.object(atPath: "DCIM/Camera/VID_20260106_101500.mp4")
             #expect(movie.info.thumbSize == 0)
-            let data = try await session.readThumbnail(of: movie)
-            #expect(data == nil)
+            let thumbnail = try await session.readThumbnail(of: movie)
+            #expect(thumbnail == nil)
             // The session is still in step afterwards.
             let remaining = try await names(in: session)
             #expect(remaining.count == 1)

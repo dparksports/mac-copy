@@ -418,30 +418,50 @@ public actor PhoneSession {
         }
     }
 
-    /// Fetches a small picture for a file, enough for a list row: ranged reads when the phone
-    /// allows them, the phone's own thumbnail otherwise. Unlike `readPrefix` this never
-    /// starts a whole-file read it would have to abandon part-way — the kind of read that can
-    /// leave a session out of step — so it is safe to call for every file in a folder.
-    /// Returns nil when the phone offers neither, which is the usual case for movies.
-    public func readThumbnail(of object: PhoneObject, maxBytes: Int = 256_000) async throws -> Data? {
+    /// A small picture for a file, and where it came from — which matters to whoever decodes
+    /// it: data that is only the start of the file holds the picture's own embedded thumbnail
+    /// whole, but the picture itself only in part.
+    public struct Thumbnail: Sendable, Equatable {
+        public let data: Data
+        /// True when `data` is the beginning of a bigger file, not a picture in its own right.
+        public let fromFileStart: Bool
+
+        public init(data: Data, fromFileStart: Bool) {
+            self.data = data
+            self.fromFileStart = fromFileStart
+        }
+    }
+
+    /// Fetches a small picture for a file, enough for a list row: the phone's own thumbnail
+    /// when it keeps one, otherwise the start of the file when ranged reads work. Unlike
+    /// `readPrefix` this never starts a whole-file read it would have to abandon part-way —
+    /// the kind of read that can leave a session out of step — so it is safe to call for
+    /// every file in a folder. Returns nil when the phone offers neither, which is the usual
+    /// case for movies.
+    public func readThumbnail(of object: PhoneObject, maxBytes: Int = 256_000) async throws -> Thumbnail? {
         guard !object.isDirectory, maxBytes > 0 else { return nil }
         let limit = UInt32(clamping: maxBytes)
+        let size = object.isSizeKnown ? object.size : nil
         return try await run { connection, _ in
+            // The phone's own thumbnail arrives whole, and is the cheapest thing on the cable.
+            if object.info.thumbSize > 0 {
+                let (response, payload) = try connection.request(.getThumb, parameters: [object.handle])
+                if response.isOK, !payload.isEmpty { return Thumbnail(data: payload, fromFileStart: false) }
+            }
             if connection.supportsPartialReads {
                 let (response, payload) = try connection.request(.getPartialObject, parameters: [object.handle, 0, limit])
                 switch response.code {
                 case MTPResponseCode.ok.rawValue:
-                    return payload.isEmpty ? nil : payload
+                    guard !payload.isEmpty else { return nil }
+                    // When the file is bigger than what was asked for, this is only its start.
+                    let cutShort = size.map { $0 > UInt64(maxBytes) } ?? true
+                    return Thumbnail(data: payload, fromFileStart: cutShort)
                 case MTPResponseCode.operationNotSupported.rawValue:
                     connection.markPartialReadsBroken()
                     self.log.info("mtp", "The phone advertises GetPartialObject but doesn't support it")
                 default:
                     throw MTPError.deviceRejected(operation: "GetPartialObject", code: response.code)
                 }
-            }
-            if object.info.thumbSize > 0 {
-                let (response, payload) = try connection.request(.getThumb, parameters: [object.handle])
-                if response.isOK, !payload.isEmpty { return payload }
             }
             return nil
         }
