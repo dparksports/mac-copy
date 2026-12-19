@@ -546,6 +546,23 @@ import TransferKit
         #expect(model.lastStoodDownImporter == nil)
     }
 
+    /// Disabling the importer for good is a two-step affair: the ask waits for the person
+    /// to confirm what it costs, and backing out leaves everything as it was. (The change
+    /// itself touches launchctl on the real machine, so it stays out of the tests — it has
+    /// been proven there by hand.)
+    @Test func disablingTheImporterWaitsForConfirmation() {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        #expect(model.askingToDisablePhotoImporter == false)
+
+        model.requestDisablePhotoImporter()
+        #expect(model.askingToDisablePhotoImporter)
+
+        model.cancelDisablePhotoImporter()
+        #expect(model.askingToDisablePhotoImporter == false)
+        #expect(model.photoImportDaemonDisabled != true)
+    }
+
     /// Brave — or any plain app — holding the phone waits for the person: the automatic ask
     /// is only ever for Apple's import service, and quitting happens only at their click.
     /// (This holder isn't running, so the quit is declined outright.)

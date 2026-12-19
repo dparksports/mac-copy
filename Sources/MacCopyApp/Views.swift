@@ -85,6 +85,23 @@ struct AppWindow: View {
         )) { category in
             ChooseFolderSheet(model: model, category: category)
         }
+        .confirmationDialog(
+            "Disable Apple's photo-import service?",
+            isPresented: Binding(
+                get: { model.askingToDisablePhotoImporter },
+                set: { model.askingToDisablePhotoImporter = $0 }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Disable the Importer", role: .destructive) {
+                model.performDisablePhotoImporter()
+            }
+            Button("Cancel", role: .cancel) {
+                model.cancelDisablePhotoImporter()
+            }
+        } message: {
+            Text("Until it's switched back on, Photos and Image Capture can't import from any camera. Either way, MacCopy keeps the phone free for itself.")
+        }
     }
 
     @ViewBuilder private var dropHighlight: some View {
@@ -216,7 +233,7 @@ struct IssueCard: View {
         }
         if model.photoImportDaemonDisabled != true {
             Button("Disable the importer entirely…") {
-                model.setPhotoImportDaemonDisabled(true)
+                model.requestDisablePhotoImporter()
             }
             Text("Until it's switched back on, Photos and Image Capture can't import from any camera.")
                 .font(.caption)
@@ -866,7 +883,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 Toggle("Disable Apple's photo importer entirely", isOn: Binding(
                     get: { model.photoImportDaemonDisabled == true },
-                    set: { model.setPhotoImportDaemonDisabled($0) }
+                    set: { $0 ? model.requestDisablePhotoImporter() : model.setPhotoImportDaemonDisabled(false) }
                 ))
                 Text("Until it's switched back on, Photos and Image Capture can't import from cameras.")
                     .font(.caption)

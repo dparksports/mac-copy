@@ -254,6 +254,27 @@ public final class AppModel {
         updateDiagnosis()
     }
 
+    /// Set between the person asking to disable Apple's photo importer for good and their
+    /// confirming what that costs: until it's switched back on, Photos and Image Capture
+    /// can't import from any camera.
+    public var askingToDisablePhotoImporter = false
+
+    /// Starts the disabling of Apple's photo importer, which waits for confirmation.
+    public func requestDisablePhotoImporter() {
+        askingToDisablePhotoImporter = true
+    }
+
+    /// Confirms it: the importer is stopped and kept from running again.
+    public func performDisablePhotoImporter() {
+        askingToDisablePhotoImporter = false
+        setPhotoImportDaemonDisabled(true)
+    }
+
+    /// Backs out: everything stays as it was.
+    public func cancelDisablePhotoImporter() {
+        askingToDisablePhotoImporter = false
+    }
+
     // MARK: New photos
 
     public struct ImportPlan: Identifiable {
@@ -277,7 +298,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.18.5"
+            return "2026.12.18.6"
         }
         return number
     }()
