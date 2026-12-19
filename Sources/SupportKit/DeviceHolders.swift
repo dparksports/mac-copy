@@ -47,6 +47,42 @@ public struct DeviceHolder: Sendable, Equatable, Hashable, Identifiable {
         kill(pid, SIGTERM) == 0
     }
 
+    /// Whether a process with this pid exists right now, asked with signal 0. Unlike
+    /// `isRunning`, this sees daemons too: a service like the photo importer has no running
+    /// app to ask about.
+    public var isAlive: Bool {
+        if kill(pid, 0) == 0 { return true }
+        return errno == EPERM
+    }
+
+    /// The one signal no process may decline.
+    @discardableResult
+    public func forceStop() -> Bool {
+        kill(pid, SIGKILL) == 0
+    }
+
+    /// Makes the process let go, escalating until it is gone: a polite termination first,
+    /// and if it is still there `grace` seconds later — an import service finishing a scan,
+    /// say — the one signal it cannot sit out. Returns whether the process was seen to
+    /// leave, checked rather than assumed: a signal is a request even when it is a strong
+    /// one.
+    public func stopUntilGone(grace: TimeInterval = 2, killGrace: TimeInterval = 2) async -> Bool {
+        stop()
+        if await gone(within: grace) { return true }
+        forceStop()
+        return await gone(within: killGrace)
+    }
+
+    /// Waits for the process to leave, looking every tenth of a second.
+    private func gone(within seconds: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if !isAlive { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return !isAlive
+    }
+
     /// Whether this holder is a regular running app — Brave, Android File Transfer, Photos —
     /// which can be asked to quit the way a person would. Importers are services, not apps:
     /// they get the stand-down, not a quit.

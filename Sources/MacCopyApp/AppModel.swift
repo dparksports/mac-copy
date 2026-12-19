@@ -181,8 +181,9 @@ public final class AppModel {
     private var stoodDownForRegistryID: UInt64?
 
     /// When Apple's photo-import service grabs a phone as it's plugged in, nothing else can
-    /// open it. Ask the process to stop: a polite termination that launchd answers by
-    /// running the importer again only when something actually needs it, such as an import
+    /// open it. Ask the process to leave, and keep after it until it has: the polite
+    /// termination first, then the one signal it cannot sit out. A service that leaves this
+    /// way is run again by launchd only when something actually needs it, such as an import
     /// started by hand in Photos. One ask per process; the importer's own settings are
     /// never touched; the whole behaviour can be switched off in Settings.
     private func askPhotoImporterToStandDown(on device: USBDevice) {
@@ -197,13 +198,20 @@ public final class AppModel {
             .filter { !stoodDownPids.contains($0.pid) }
         for holder in fresh {
             stoodDownPids.insert(holder.pid)
-            holder.stop()
             lastStoodDownImporter = holder.displayName
             log.info("app", "\(holder.displayName) (pid \(holder.pid)) had the phone; asked it to stand down")
         }
         guard !fresh.isEmpty else { return }
-        // The connector retries on its own shortly; with the way cleared, now is soon enough.
-        Task { [connector] in await connector.reconcile() }
+        Task { [connector] in
+            for holder in fresh {
+                let gone = await holder.stopUntilGone()
+                if !gone {
+                    log.warning("app", "\(holder.displayName) (pid \(holder.pid)) is still there after both asks; the phone will be tried again shortly")
+                }
+            }
+            // The connector retries on its own shortly; with the way cleared, now is soon enough.
+            await connector.reconcile()
+        }
     }
 
     /// Asks an app that is holding the phone to quit the normal way, at the person's
@@ -269,7 +277,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.18.4"
+            return "2026.12.18.5"
         }
         return number
     }()

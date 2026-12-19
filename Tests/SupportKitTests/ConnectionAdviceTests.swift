@@ -139,6 +139,39 @@ import TransferKit
         #expect(importer.isQuittableApp == false)
     }
 
+    /// The stand-down escalates against real processes: one that leaves at the polite ask
+    /// is gone at once; one that sits out the polite ask is gone by the kill; and a pid
+    /// with nothing behind it reports gone without any waiting. Daemons like the importer
+    /// are invisible to the running-app list, so liveness is asked of the kernel.
+    @Test func theAskEscalatesUntilTheProcessIsGone() async throws {
+        let polite = Process()
+        polite.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        polite.arguments = ["30"]
+        try polite.run()
+        let politeHolder = DeviceHolder(pid: polite.processIdentifier, processName: "sleeper")
+        #expect(politeHolder.isAlive)
+        let politeGone = await politeHolder.stopUntilGone(grace: 1, killGrace: 1)
+        #expect(politeGone)
+        #expect(!politeHolder.isAlive)
+        polite.waitUntilExit()
+
+        // One that has been told to sit out the polite ask meets the second stage.
+        let stubborn = Process()
+        stubborn.executableURL = URL(fileURLWithPath: "/bin/sh")
+        stubborn.arguments = ["-c", "trap \"\" TERM; sleep 30"]
+        try stubborn.run()
+        let stubbornHolder = DeviceHolder(pid: stubborn.processIdentifier, processName: "stubborn")
+        let stubbornGone = await stubbornHolder.stopUntilGone(grace: 0.5, killGrace: 2)
+        #expect(stubbornGone)
+        #expect(!stubbornHolder.isAlive)
+        stubborn.waitUntilExit()
+
+        // A pid nothing lives behind is gone before any waiting.
+        let ghost = DeviceHolder(pid: 999_999, processName: "ghost")
+        #expect(ghost.isAlive == false)
+        #expect(await ghost.stopUntilGone(grace: 0.2, killGrace: 0.2))
+    }
+
     @Test func leavesThisAppOutOfTheHolders() {
         let own = ProcessInfo.processInfo.processIdentifier
         let device = USBDevice.pretendPhone(registryID: 20, openIn: ["pid \(own), xctest", "pid 431, ptpcamera", "nonsense"])
