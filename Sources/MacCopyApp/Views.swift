@@ -180,13 +180,29 @@ struct IssueCard: View {
                     NSWorkspace.shared.open(address)
                 }
             }
-            if case .heldByAnotherApp(_, let holder) = issue, holder?.isApplePhotoImporter == true {
-                photoImporterActions
+            if case .heldByAnotherApp(_, let holder) = issue, let holder {
+                holderActions(for: holder)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// What the card offers when something has the phone open. Apple's import service gets
+    /// the switches about its claiming; any other running app — Brave, Android File
+    /// Transfer, Photos — gets a quit button, in the person's own hands.
+    @ViewBuilder private func holderActions(for holder: DeviceHolder) -> some View {
+        if holder.isApplePhotoImporter {
+            photoImporterActions
+        } else if holder.isQuittableApp {
+            Button("Quit \(holder.displayName) and Try Again") {
+                model.quitHolder(holder)
+            }
+            Text("Asks \(holder.displayName) to quit the usual way, so it can save what it's doing first. MacCopy tries the phone again once it's gone.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder private var photoImporterActions: some View {
@@ -820,6 +836,18 @@ struct SettingsView: View {
                     get: { model.photoImportClaimsAtPlugIn },
                     set: { model.setPhotoImportAutoGrab($0) }
                 ))
+                Toggle("Ask Apple's photo importer to stand down when it grabs the phone", isOn: Binding(
+                    get: { model.autoStandDownPhotoImporter },
+                    set: { model.autoStandDownPhotoImporter = $0 }
+                ))
+                Text("Plugging a phone in wakes Apple's import service, which claims it before anything else can open it. With this on, MacCopy politely asks it to stop — launchd runs it again the moment Photos or Image Capture really needs it, so imports you start by hand keep working.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let stoodDown = model.lastStoodDownImporter {
+                    Label("Asked \(stoodDown) to stand down.", systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Text("Switched off, MacCopy gets the phone right away and Apple's import scanner stays out of the way. Imports you start by hand in Photos keep working.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

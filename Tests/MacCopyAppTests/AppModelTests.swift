@@ -370,6 +370,109 @@ import TransferKit
         }
     }
 
+    // MARK: Apple's photo importer standing down
+
+    /// A transport the phone "lets" nobody open the first time, as when Apple's importer has
+    /// just grabbed it; from the second attempt on, it opens.
+    private final class BusyThenOpen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var busy = true
+        private let phone: SimulatedPhone
+
+        init(phone: SimulatedPhone) { self.phone = phone }
+
+        func makeTransport() throws -> any MTPTransport {
+            lock.lock()
+            defer { lock.unlock() }
+            if busy {
+                busy = false
+                throw MTPTransportError.busy
+            }
+            return phone.makeTransport() as any MTPTransport
+        }
+    }
+
+    private func makeHeldPhoneModel(phone: SimulatedPhone, opening: PhoneConnector.Opening) -> AppModel {
+        let source = ScriptedDeviceSource(
+            devices: [.pretendPhone(registryID: 40, openIn: ["pid 999999, ptpcamerad"])],
+            delivery: .immediate
+        )
+        let model = AppModel(
+            monitor: source,
+            opening: opening,
+            photoIndexStore: PhotoIndexStore(fileURL: makeTemporaryDirectory().appendingPathComponent("photos.json")),
+            // Own defaults, so the tests that flip the stand-down switch don't touch each
+            // other's, or the machine's.
+            defaults: UserDefaults(suiteName: "standdown-\(UUID().uuidString)")!,
+            log: log
+        )
+        model.browseMode = .advanced
+        return model
+    }
+
+    /// The point of the automatic stand-down: plug an Android phone in while Apple's
+    /// importer is holding it, and MacCopy asks the importer to stop, then opens the phone
+    /// without anyone having to press anything.
+    @Test func anImporterGrabbingThePhoneIsAskedToStandDown() async throws {
+        let phone = SimulatedPhone()
+        let attempts = BusyThenOpen(phone: phone)
+        let model = makeHeldPhoneModel(
+            phone: phone,
+            opening: PhoneConnector.Opening(transport: { _ in try attempts.makeTransport() })
+        )
+        model.start()
+        defer { Task { await model.stop() } }
+
+        let connected = await waitConnected(model)
+        #expect(connected)
+        #expect(model.lastStoodDownImporter == "Apple's photo-import service")
+    }
+
+    /// With the stand-down switched off, the importer is left alone and the phone stays
+    /// held, as before this behaviour existed.
+    @Test func withTheStandDownSwitchedOffTheImporterIsLeftAlone() async throws {
+        let phone = SimulatedPhone()
+        let model = makeHeldPhoneModel(
+            phone: phone,
+            opening: PhoneConnector.Opening(transport: { _ in throw MTPTransportError.busy })
+        )
+        model.autoStandDownPhotoImporter = false
+        model.start()
+        defer { Task { await model.stop() } }
+
+        let diagnosed = await eventually { model.diagnosis.issues.contains { $0.id.hasPrefix("held-") } }
+        #expect(diagnosed)
+        #expect(model.lastStoodDownImporter == nil)
+    }
+
+    /// Brave — or any plain app — holding the phone waits for the person: the automatic ask
+    /// is only ever for Apple's import service, and quitting happens only at their click.
+    /// (This holder isn't running, so the quit is declined outright.)
+    @Test func aPlainAppHoldingThePhoneIsLeftForThePersonToQuit() async throws {
+        let phone = SimulatedPhone()
+        let source = ScriptedDeviceSource(
+            devices: [.pretendPhone(registryID: 41, openIn: ["pid 999998, Brave"])],
+            delivery: .immediate
+        )
+        let model = AppModel(
+            monitor: source,
+            opening: PhoneConnector.Opening(transport: { _ in throw MTPTransportError.busy }),
+            photoIndexStore: PhotoIndexStore(fileURL: makeTemporaryDirectory().appendingPathComponent("photos.json")),
+            defaults: UserDefaults(suiteName: "standdown-\(UUID().uuidString)")!,
+            log: log
+        )
+        model.browseMode = .advanced
+        model.start()
+        defer { Task { await model.stop() } }
+
+        let diagnosed = await eventually { model.diagnosis.issues.contains { $0.id.hasPrefix("held-41-") } }
+        #expect(diagnosed)
+
+        model.quitHolder(DeviceHolder(pid: 999_998, processName: "Brave"))
+        #expect(model.lastStoodDownImporter == nil)
+        #expect(!log.snapshot().contains { $0.message.contains("to quit") })
+    }
+
     // MARK: Simple mode: places
 
     @Test func simpleModeOffersThePlacesThisPhoneHas() async throws {

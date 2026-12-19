@@ -47,6 +47,21 @@ public struct DeviceHolder: Sendable, Equatable, Hashable, Identifiable {
         kill(pid, SIGTERM) == 0
     }
 
+    /// Whether this holder is a regular running app — Brave, Android File Transfer, Photos —
+    /// which can be asked to quit the way a person would. Importers are services, not apps:
+    /// they get the stand-down, not a quit.
+    public var isQuittableApp: Bool {
+        !isApplePhotoImporter && NSRunningApplication(processIdentifier: pid) != nil
+    }
+
+    /// Asks the app to quit the normal way, as if from its own menu: the regular termination
+    /// path, so it can save what it needs to first. False when there is no such app, or
+    /// macOS turned the request down.
+    @discardableResult
+    public func quit() -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.terminate() ?? false
+    }
+
     /// What to call it in a sentence: a familiar name if it has one, else the app's name if it's
     /// an app that's running, else the process name.
     public var displayName: String {

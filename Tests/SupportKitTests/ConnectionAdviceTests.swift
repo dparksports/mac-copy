@@ -127,6 +127,18 @@ import TransferKit
         #expect(DeviceHolder(creator: "") == nil)
     }
 
+    /// Quitting is offered for plain running apps only: nothing for a process that isn't
+    /// there to quit, and never for Apple's import service, which gets the stand-down.
+    @Test func onlyRunningAppsCanBeQuit() {
+        let gone = DeviceHolder(pid: 999_999, processName: "Brave")
+        #expect(gone.isQuittableApp == false)
+        #expect(gone.quit() == false)
+
+        // Even with a live pid, the importer is a service behind launchd, not an app.
+        let importer = DeviceHolder(pid: 431, processName: "ptpcamerad")
+        #expect(importer.isQuittableApp == false)
+    }
+
     @Test func leavesThisAppOutOfTheHolders() {
         let own = ProcessInfo.processInfo.processIdentifier
         let device = USBDevice.pretendPhone(registryID: 20, openIn: ["pid \(own), xctest", "pid 431, ptpcamera", "nonsense"])

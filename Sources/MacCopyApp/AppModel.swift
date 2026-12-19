@@ -163,6 +163,65 @@ public final class AppModel {
         photoImportDaemonDisabled = photoImportClaiming.daemonDisabled
     }
 
+    /// Whether MacCopy asks Apple's photo-import service to stand down whenever it grabs
+    /// the phone, rather than waiting to be told. On by default.
+    public var autoStandDownPhotoImporter = true {
+        didSet {
+            guard autoStandDownPhotoImporter != oldValue else { return }
+            defaults.set(autoStandDownPhotoImporter, forKey: "autoStandDownPhotoImporter")
+        }
+    }
+    /// The importer MacCopy last asked to stand down, named for the person: shown under
+    /// Settings, and read by tests. Nil until an ask has happened this launch.
+    public private(set) var lastStoodDownImporter: String?
+    /// Pids already asked, so a process is nudged once per plug-in, not in a loop.
+    private var stoodDownPids: Set<Int32> = []
+    /// The device the current asks belong to. A replug is a fresh device entry, and starts
+    /// with a clean slate: the new grab gets its own ask.
+    private var stoodDownForRegistryID: UInt64?
+
+    /// When Apple's photo-import service grabs a phone as it's plugged in, nothing else can
+    /// open it. Ask the process to stop: a polite termination that launchd answers by
+    /// running the importer again only when something actually needs it, such as an import
+    /// started by hand in Photos. One ask per process; the importer's own settings are
+    /// never touched; the whole behaviour can be switched off in Settings.
+    private func askPhotoImporterToStandDown(on device: USBDevice) {
+        guard autoStandDownPhotoImporter else { return }
+        if stoodDownForRegistryID != device.registryID {
+            stoodDownForRegistryID = device.registryID
+            stoodDownPids = []
+            lastStoodDownImporter = nil
+        }
+        let fresh = device.otherHolders
+            .filter(\.isApplePhotoImporter)
+            .filter { !stoodDownPids.contains($0.pid) }
+        for holder in fresh {
+            stoodDownPids.insert(holder.pid)
+            holder.stop()
+            lastStoodDownImporter = holder.displayName
+            log.info("app", "\(holder.displayName) (pid \(holder.pid)) had the phone; asked it to stand down")
+        }
+        guard !fresh.isEmpty else { return }
+        // The connector retries on its own shortly; with the way cleared, now is soon enough.
+        Task { [connector] in await connector.reconcile() }
+    }
+
+    /// Asks an app that is holding the phone to quit the normal way, at the person's
+    /// choosing, then looks at the bus again. Nothing is ever quit without their say-so, and
+    /// only plain apps are offered this — Apple's import service gets the stand-down instead,
+    /// since launchd stands behind it.
+    public func quitHolder(_ holder: DeviceHolder) {
+        guard holder.isQuittableApp else { return }
+        log.info("app", "Asking \(holder.displayName) (pid \(holder.pid)) to quit so the phone is free")
+        holder.quit()
+        Task { [connector] in
+            // An app takes a moment to go through its own quit; look once soon, and let the
+            // connector's own retries cover the rest.
+            try? await Task.sleep(for: .milliseconds(800))
+            await connector.reconcile()
+        }
+    }
+
     /// Stops Apple's photo importer from claiming phones as they're plugged in (or lets it
     /// again); while stopping it, asks a scanner holding the phone right now to stand down.
     public func setPhotoImportAutoGrab(_ allowed: Bool) {
@@ -210,7 +269,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.18.1"
+            return "2026.12.18.2"
         }
         return number
     }()
@@ -230,6 +289,7 @@ public final class AppModel {
         self.queue = TransferQueue(log: log)
         self.connector = PhoneConnector(monitor: monitor, opening: opening, log: log)
         browseMode = BrowseMode(rawValue: defaults.string(forKey: "browseMode") ?? "") ?? .simple
+        autoStandDownPhotoImporter = (defaults.object(forKey: "autoStandDownPhotoImporter") as? Bool) ?? true
     }
 
     public func setLoginItem(_ wanted: Bool) {
@@ -292,6 +352,11 @@ public final class AppModel {
 
     private func apply(_ link: PhoneConnector.Link) {
         self.link = link
+        // The importer grabbed the phone as it was plugged in. Ask it to stand down before
+        // anything else looks at the link, so the person never sees the fight.
+        if case .unavailable(let device, .heldByAnotherApp) = link {
+            askPhotoImporterToStandDown(on: device)
+        }
         if let session = link.session {
             guard session !== lastSession else { return }
             lastSession = session
