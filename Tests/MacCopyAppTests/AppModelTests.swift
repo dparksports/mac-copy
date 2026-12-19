@@ -229,6 +229,32 @@ import TransferKit
         #expect(image.size.width > 0 && image.size.height > 0)
     }
 
+    /// The list fetches its own pictures while nothing is picked: every image in the folder
+    /// ends up with one, and the movie keeps its icon, since phones don't offer a frame for
+    /// their movies here and the app doesn't start big reads to invent one.
+    @Test func theListFetchesPicturesForItsImagesWithoutBeingPicked() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        #expect(model.selection.isEmpty)
+
+        let photo = try #require(model.entries.first { $0.name == "IMG_0001.jpg" })
+        let first = await eventually { model.thumbnail(for: photo) }
+        #expect(try #require(first).size.width > 0)
+
+        let all = await eventually {
+            model.entries.filter(\.isImage).allSatisfy { model.thumbnail(for: $0) != nil }
+        }
+        #expect(all)
+
+        let video = try #require(model.entries.first(where: { $0.isVideo }))
+        #expect(video.info.thumbSize == 0)
+        #expect(model.thumbnail(for: video) == nil)
+    }
+
     @Test func theSaveMenuNamesWhatIsSelected() {
         #expect(AppModel.saveMenuTitle(count: 1, firstName: "IMG_0001.jpg") == "Save “IMG_0001.jpg” to Folder…")
         #expect(AppModel.saveMenuTitle(count: 3, firstName: nil) == "Save 3 Files to Folder…")

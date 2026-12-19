@@ -269,7 +269,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.18.2"
+            return "2026.12.18.3"
         }
         return number
     }()
@@ -429,6 +429,7 @@ public final class AppModel {
             entries = try await session.list(storage: folder.storageID, parent: folder.handle).sorted(by: Self.comesBefore)
             listingError = nil
             selection.formIntersection(Set(entries.map(\.handle)))
+            prefetchListThumbnails()
         } catch {
             listingError = error.localizedDescription
             entries = []
@@ -752,8 +753,36 @@ public final class AppModel {
         guard let session else { return nil }
         let items = await queue.items
         guard !items.contains(where: { $0.state.isRunning }) else { return nil }
-        guard let prefix = try? await session.readPrefix(of: entry, maxBytes: 256_000), !prefix.isEmpty else { return nil }
-        return Self.downsampledImage(from: prefix, to: 96)
+        // The safe fetch only: a list of pictures is never worth the kind of read that has
+        // to be abandoned part-way.
+        guard let data = try? await session.readThumbnail(of: entry), !data.isEmpty else { return nil }
+        return Self.downsampledImage(from: data, to: 96)
+    }
+
+    /// One counter per fetching kind, so picking files doesn't stop the list's own fetching,
+    /// and going to another folder doesn't wait on either.
+    private var listThumbnailGeneration = 0
+
+    /// Fetches pictures for the images in the list — and any movie the phone keeps a frame
+    /// for — one at a time, so every row can show the file itself. Runs behind everything
+    /// else: transfers always win, and opening another folder stops the fetching where it
+    /// stands. The pictures land in the same store the drag cards use, so a picked file's
+    /// card is ready too.
+    public func prefetchListThumbnails() {
+        listThumbnailGeneration += 1
+        let generation = listThumbnailGeneration
+        let wanted = entries.filter { entry in
+            (entry.isImage || (entry.isVideo && entry.info.thumbSize > 0)) && thumbnails[entry.fingerprint] == nil
+        }
+        guard !wanted.isEmpty else { return }
+        Task { [weak self] in
+            for entry in wanted {
+                guard let self, self.listThumbnailGeneration == generation else { return }
+                if let image = await self.fetchThumbnail(for: entry) {
+                    self.thumbnails[entry.fingerprint] = image
+                }
+            }
+        }
     }
 
     /// Decodes picture data to a small image for a drag card.

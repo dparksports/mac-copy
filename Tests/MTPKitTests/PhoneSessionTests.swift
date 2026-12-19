@@ -318,6 +318,39 @@ import Testing
         }
     }
 
+    /// The list-row fetch comes from ranged reads or the phone's own thumbnail only — never
+    /// from starting a whole file to abandon it part-way, which is what makes `readPrefix`
+    /// unsafe to call for every file in a folder.
+    @Test func aThumbnailComesFromARangedReadWhenThePhoneAllowsIt() async throws {
+        let phone = SimulatedPhone(includeSampleContent: false)
+        phone.addFile(atPath: "DCIM/Camera/IMG_0001.jpg", data: SimulatedMedia.image(as: .jpeg, width: 320, height: 240, hue: 0.3, taken: Date(timeIntervalSince1970: 0)), format: MTPObjectFormat.exifJPEG.rawValue)
+        try await withSession(on: phone) { session in
+            let photo = try await session.object(atPath: "DCIM/Camera/IMG_0001.jpg")
+            let data = try await session.readThumbnail(of: photo)
+            #expect(data?.isEmpty == false)
+            // The session is still in step afterwards.
+            let remaining = try await names(in: session)
+            #expect(remaining.count == 1)
+        }
+    }
+
+    /// A phone without ranged reads and a file with no thumbnail: the safe fetch brings back
+    /// nothing at all rather than starting a read it would have to abandon.
+    @Test func aThumbnailFetchNeverStartsAWholeFileRead() async throws {
+        let phone = SimulatedPhone(includeSampleContent: false)
+        phone.behavior.supportsPartialObject = false
+        phone.addFile(atPath: "DCIM/Camera/VID_20260106_101500.mp4", data: SimulatedMedia.pseudoRandomBytes(count: 50_000, seed: 9), format: MTPObjectFormat.mp4Container.rawValue)
+        try await withSession(on: phone) { session in
+            let movie = try await session.object(atPath: "DCIM/Camera/VID_20260106_101500.mp4")
+            #expect(movie.info.thumbSize == 0)
+            let data = try await session.readThumbnail(of: movie)
+            #expect(data == nil)
+            // The session is still in step afterwards.
+            let remaining = try await names(in: session)
+            #expect(remaining.count == 1)
+        }
+    }
+
     @Test func stopsTryingRangedReadsOnceThePhoneShowsTheyFail() async throws {
         let phone = SimulatedPhone(includeSampleContent: false)
         phone.addFile(atPath: "DCIM/Camera/IMG_0001.jpg", data: SimulatedMedia.pseudoRandomBytes(count: 100_000, seed: 31), format: MTPObjectFormat.exifJPEG.rawValue)

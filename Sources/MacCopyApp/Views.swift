@@ -422,7 +422,7 @@ struct Browser: View {
 
     private func fileRow(_ entry: PhoneObject) -> some View {
         let isSelected = model.selection.contains(entry.handle)
-        return EntryRow(entry: entry, isSelected: isSelected)
+        return EntryRow(entry: entry, isSelected: isSelected, thumbnail: model.thumbnail(for: entry))
             .tag(entry.handle)
             .listRowBackground(
                 // The pick has to be readable at a glance — a faint wash alone doesn't carry
@@ -544,6 +544,7 @@ private extension String {
 struct EntryRow: View {
     let entry: PhoneObject
     var isSelected = false
+    var thumbnail: NSImage?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -553,9 +554,21 @@ struct EntryRow: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(isSelected ? Color.accentColor : Color.clear)
                 .frame(width: 16)
-            Image(systemName: icon)
-                .foregroundStyle(entry.isDirectory ? Color.accentColor : Color.secondary)
-                .frame(width: 18)
+            // The file itself when its picture has arrived, its kind's icon until then. Both
+            // branches share one frame, so rows keep their shape either way.
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .interpolation(.medium)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: icon)
+                    .foregroundStyle(entry.isDirectory ? Color.accentColor : Color.secondary)
+                    .frame(width: 24, height: 24)
+            }
             Text(entry.name)
                 .lineLimit(1)
                 .truncationMode(.middle)

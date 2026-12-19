@@ -18,7 +18,7 @@ open source, if you're ever curious about how it works.
 
 ## Get it
 
-**[Download MacCopy for Apple silicon →](https://github.com/dparksports/mac-copy/releases/download/v2026.12.18.2/MacCopy-2026.12.18.2-macos-arm64.zip)**
+**[Download MacCopy for Apple silicon →](https://github.com/dparksports/mac-copy/releases/download/v2026.12.18.3/MacCopy-2026.12.18.3-macos-arm64.zip)**
 (free, about 2 MB). Unzip it and drag **MacCopy.app** into Applications.
 
 <!-- When a release ships, point this link at the new zip, and read the "Not verified" list below before publishing. All releases: https://github.com/dparksports/mac-copy/releases -->

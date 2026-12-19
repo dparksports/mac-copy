@@ -418,6 +418,35 @@ public actor PhoneSession {
         }
     }
 
+    /// Fetches a small picture for a file, enough for a list row: ranged reads when the phone
+    /// allows them, the phone's own thumbnail otherwise. Unlike `readPrefix` this never
+    /// starts a whole-file read it would have to abandon part-way — the kind of read that can
+    /// leave a session out of step — so it is safe to call for every file in a folder.
+    /// Returns nil when the phone offers neither, which is the usual case for movies.
+    public func readThumbnail(of object: PhoneObject, maxBytes: Int = 256_000) async throws -> Data? {
+        guard !object.isDirectory, maxBytes > 0 else { return nil }
+        let limit = UInt32(clamping: maxBytes)
+        return try await run { connection, _ in
+            if connection.supportsPartialReads {
+                let (response, payload) = try connection.request(.getPartialObject, parameters: [object.handle, 0, limit])
+                switch response.code {
+                case MTPResponseCode.ok.rawValue:
+                    return payload.isEmpty ? nil : payload
+                case MTPResponseCode.operationNotSupported.rawValue:
+                    connection.markPartialReadsBroken()
+                    self.log.info("mtp", "The phone advertises GetPartialObject but doesn't support it")
+                default:
+                    throw MTPError.deviceRejected(operation: "GetPartialObject", code: response.code)
+                }
+            }
+            if object.info.thumbSize > 0 {
+                let (response, payload) = try connection.request(.getThumb, parameters: [object.handle])
+                if response.isOK, !payload.isEmpty { return payload }
+            }
+            return nil
+        }
+    }
+
     // MARK: Mac → phone
 
     /// Uploads a file into a folder on the phone and verifies the stored size.
