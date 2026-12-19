@@ -18,8 +18,8 @@ APP_NAME="MacCopy"
 # "maccopy" would share a folder on a case-insensitive disk. See the note in Package.swift.
 PRODUCT="${APP_NAME}App"
 BUNDLE_ID="com.dparksports.maccopy"
-VERSION="2026.12.12.2"
-BUILD_DATE="2026-12-12"   # set when a release is cut; shown as the build number, and by the app
+VERSION="2026.12.18"
+BUILD_DATE="2026-12-18"   # set when a release is cut; shown as the build number, and by the app
 OUT_DIR="${1:-.}"
 
 # The icon is committed, so this only draws it again if it has been thrown away.

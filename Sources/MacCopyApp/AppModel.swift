@@ -86,6 +86,25 @@ public final class AppModel {
         showingPlaces ? places.map(BrowserEntry.place) : entries.map(BrowserEntry.file)
     }
 
+    /// The files and folders picked in the list on screen, in listing order.
+    public var selectedEntries: [PhoneObject] {
+        entries.filter { selection.contains($0.handle) }
+    }
+
+    /// "3 selected · 125.4 MB" for the selection strip. With any picked file's size unknown,
+    /// just the count is shown, since one unknown makes the total unknown too.
+    public var selectionSummary: String {
+        let chosen = selectedEntries
+        guard !chosen.isEmpty else { return "" }
+        guard chosen.allSatisfy(\.isSizeKnown) else {
+            return chosen.count == 1 ? "1 selected" : "\(chosen.count) selected"
+        }
+        let total = chosen.reduce(UInt64(0)) { $0 + $1.size }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return "\(chosen.count) selected · \(formatter.string(fromByteCount: Int64(total)))"
+    }
+
     /// The folder's chain of names from the storage's root: where transfers come from and go.
     public var currentFolderRoute: [String] {
         path.last?.route ?? []
@@ -184,7 +203,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.12.2"
+            return "2026.12.18"
         }
         return number
     }()
@@ -506,9 +525,11 @@ public final class AppModel {
     // MARK: Transfers
 
     /// Downloads what's selected, or everything on screen when nothing is. Folders go whole,
-    /// with everything inside them.
-    public func downloadSelection(to destination: URL) async {
-        let chosen = entries.filter { selection.contains($0.handle) }
+    /// with everything inside them. `handles` names the files explicitly, which the context
+    /// menu passes: macOS doesn't fold the row a menu was invoked on into the List's
+    /// selection, so the selection alone can name a different file than the menu says.
+    public func downloadSelection(to destination: URL, handles: Set<UInt32>? = nil) async {
+        let chosen = entries.filter { (handles ?? selection).contains($0.handle) }
         let items = chosen.isEmpty ? entries : chosen
         let folderNames = currentFolderRoute
         var transfers: [Transfer] = []
@@ -590,14 +611,15 @@ public final class AppModel {
 
     /// Uploads files into the folder on screen.
     /// Asks where files should land, then downloads what's selected (or everything on screen).
-    public func downloadViaPanel() async {
+    /// `handles` narrows the download to the named files, as the context menu passes.
+    public func downloadViaPanel(handles: Set<UInt32>? = nil) async {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.message = "Where should the files go?"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        await downloadSelection(to: destination)
+        await downloadSelection(to: destination, handles: handles)
     }
 
     /// Asks which files to send, then uploads them into the folder on screen.
@@ -803,7 +825,9 @@ public final class AppModel {
         guard let plan = importPlan, let destination = plan.destination else { return }
         importPlan = nil
         let previous = downloadsPolicy
-        // Imports come round again, so the same photo isn't kept twice.
+        // Imports come round again, so the same photo isn't kept twice. Put the person's own
+        // policy back whatever happens: a cancelled import mustn't leave it behind.
+        defer { downloadsPolicy = previous }
         downloadsPolicy = .skipIfSame
         let byPath = Dictionary(
             plan.candidates.map { (($0.folderPath + [$0.object.name]).joined(separator: "/"), $0) },
@@ -839,7 +863,6 @@ public final class AppModel {
         } else if !fingerprints.isEmpty {
             importNote = "Copied \(fingerprints.count) new file(s) to \(destination.path)."
         }
-        downloadsPolicy = previous
     }
 
     public func cancelImport() {

@@ -85,6 +85,9 @@ final class DragWatcherView: NSView {
 
         sessionUnderWay = true
         model.isDraggingOut = true
+        // Reports of a drag carrying the wrong file are decided by what was promised here, so
+        // the diagnostics report records the pick as the drag saw it.
+        model.log.info("app", "Dragging out \(entries.count) file(s): \(entries.map(\.name).joined(separator: ", "))")
         // One card per file, fanned down-right like a grabbed pile; the last card sits at the
         // cursor, on top, and carries the chip saying how many files are coming.
         let items = entries.enumerated().map { index, entry -> NSDraggingItem in

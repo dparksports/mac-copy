@@ -235,6 +235,91 @@ import TransferKit
         #expect(AppModel.saveMenuTitle(count: 0, firstName: nil) == "Save Everything in This Folder…")
     }
 
+    // MARK: Pre-selecting files, and downloading exactly what a menu named
+
+    /// The reported bug: a second single-file download must not deliver the first file again.
+    @Test func twoDownloadsInARowEachLandTheirOwnFile() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        let first = try #require(model.entries.first { $0.name == "IMG_0001.jpg" })
+        let second = try #require(model.entries.first { $0.name == "IMG_0002.jpg" })
+
+        let destination = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: destination) }
+
+        model.selection = [first.handle]
+        await model.downloadSelection(to: destination)
+        _ = await model.waitUntilTransfersFinish()
+
+        model.selection = [second.handle]
+        await model.downloadSelection(to: destination)
+        _ = await model.waitUntilTransfersFinish()
+
+        #expect(try Data(contentsOf: destination.appendingPathComponent("IMG_0001.jpg")) == phone.data(atPath: "DCIM/Camera/IMG_0001.jpg"))
+        #expect(try Data(contentsOf: destination.appendingPathComponent("IMG_0002.jpg")) == phone.data(atPath: "DCIM/Camera/IMG_0002.jpg"))
+    }
+
+    /// The context menu names the rows it was invoked on, and macOS doesn't fold those into
+    /// the List's selection — so the download has to take the handles the menu was given,
+    /// even when the List still holds an older pick.
+    @Test func aDownloadHonoursTheHandlesTheMenuWasInvokedOn() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        let first = try #require(model.entries.first { $0.name == "IMG_0001.jpg" })
+        let second = try #require(model.entries.first { $0.name == "IMG_0002.jpg" })
+
+        // The list still holds the previous pick; the menu was invoked on the second file.
+        model.selection = [first.handle]
+        let destination = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        await model.downloadSelection(to: destination, handles: [second.handle])
+        _ = await model.waitUntilTransfersFinish()
+
+        let landed = try Data(contentsOf: destination.appendingPathComponent("IMG_0002.jpg"))
+        #expect(landed == phone.data(atPath: "DCIM/Camera/IMG_0002.jpg"))
+        #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("IMG_0001.jpg").path))
+    }
+
+    /// Pre-selecting several files downloads them all as one queued batch, each landing with
+    /// its own bytes.
+    @Test func severalSelectedFilesDownloadAsOneQueue() async throws {
+        let phone = SimulatedPhone()
+        let model = makeModel(phone: phone)
+        model.start()
+        defer { Task { await model.stop() } }
+        _ = await waitConnected(model)
+        try await openCamera(model)
+        let picked = Array(model.entries.filter { !$0.isDirectory }.prefix(3))
+        #expect(picked.count == 3)
+        model.selection = Set(picked.map(\.handle))
+        #expect(model.selectedEntries.count == 3)
+        #expect(model.selectionSummary.hasPrefix("3 selected"))
+
+        let destination = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        await model.downloadSelection(to: destination)
+        _ = await model.waitUntilTransfersFinish()
+        // The model mirrors the queue from its own task, so give the mirror a moment to show
+        // all three as finished.
+        let settled = await eventually {
+            model.queueItems.count == 3 && model.queueItems.allSatisfy { $0.state.finishedMessage != nil }
+        }
+        #expect(settled)
+
+        for entry in picked {
+            let landed = try Data(contentsOf: destination.appendingPathComponent(entry.name))
+            #expect(landed == phone.data(atPath: ["DCIM", "Camera", entry.name].joined(separator: "/")))
+        }
+    }
+
     // MARK: Simple mode: places
 
     @Test func simpleModeOffersThePlacesThisPhoneHas() async throws {

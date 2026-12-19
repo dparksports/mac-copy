@@ -267,7 +267,9 @@ struct Browser: View {
                 }
 
                 Menu {
-                    Button("Download…") { Task { await model.downloadViaPanel() } }
+                    Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
+                        Task { await model.downloadViaPanel() }
+                    }
                     Button("Upload Files…") { Task { await model.uploadViaPanel() } }
                 } label: {
                     Label("Transfer", systemImage: "arrow.up.arrow.down")
@@ -279,6 +281,11 @@ struct Browser: View {
             .padding(.vertical, 6)
 
             Divider()
+
+            if !model.showingPlaces, !model.selection.isEmpty {
+                selectionBar
+                Divider()
+            }
 
             if listingIsEmpty && !model.isListing && model.listingError == nil {
                 ContentUnavailableView(
@@ -294,6 +301,28 @@ struct Browser: View {
 
     private var listingIsEmpty: Bool {
         model.showingPlaces ? model.places.isEmpty : model.entries.isEmpty
+    }
+
+    /// The strip above the list while files are picked: how many, how big, and the one-button
+    /// way to queue them all for download. This is what makes pre-selecting several files —
+    /// ⌘-click to add, ⇧-click for a run — worth doing: the download carries the whole pick.
+    private var selectionBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(Color.accentColor)
+            Text(model.selectionSummary)
+                .font(.callout)
+                .monospacedDigit()
+            Spacer()
+            Button("Clear") { model.selection = [] }
+                .help("Deselect every file.")
+            Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
+                Task { await model.downloadViaPanel() }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Color.accentColor.opacity(0.07))
     }
 
     private var emptyDescription: String {
@@ -340,8 +369,11 @@ struct Browser: View {
         .contextMenu(forSelectionType: UInt32.self) { handles in
             if !model.showingPlaces {
                 let chosen = model.entries.filter { handles.contains($0.handle) }
+                // The menu acts on the rows it was invoked on. macOS doesn't fold a
+                // right-clicked row into the List's selection, so acting on the selection
+                // alone would save whichever file was picked before.
                 Button(AppModel.saveMenuTitle(count: chosen.count, firstName: chosen.first?.name)) {
-                    Task { await model.downloadViaPanel() }
+                    Task { await model.downloadViaPanel(handles: handles) }
                 }
                 Divider()
             }
@@ -358,8 +390,14 @@ struct Browser: View {
         return EntryRow(entry: entry, isSelected: isSelected)
             .tag(entry.handle)
             .listRowBackground(
+                // The pick has to be readable at a glance — a faint wash alone doesn't carry
+                // it, so a picked row is filled, outlined, and ticked (in EntryRow).
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+                    .fill(isSelected ? Color.accentColor.opacity(0.25) : Color.clear)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Color.accentColor.opacity(isSelected ? 0.5 : 0), lineWidth: 1)
+                    )
             )
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
@@ -473,6 +511,12 @@ struct EntryRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            // The tick is the pick's second cue, alongside the row's fill and outline: it
+            // reads as "this file is in the next download". Reserved at full width either
+            // way, so rows don't shift as the selection moves.
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(isSelected ? Color.accentColor : Color.clear)
+                .frame(width: 16)
             Image(systemName: icon)
                 .foregroundStyle(entry.isDirectory ? Color.accentColor : Color.secondary)
                 .frame(width: 18)
