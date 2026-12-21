@@ -18,8 +18,10 @@ open source, if you're ever curious about how it works.
 
 ## Get it
 
-**[Download MacCopy for Apple silicon →](https://github.com/dparksports/mac-copy/releases/download/v2026.12.18.6/MacCopy-2026.12.18.6-macos-arm64.zip)**
-(free, about 2 MB). Unzip it and drag **MacCopy.app** into Applications.
+**[Download MacCopy from the latest release →](https://github.com/dparksports/mac-copy/releases/latest)**
+(free, about 2 MB) and grab `MacCopy-…-macos-arm64.zip` — the releases also include the
+`maccopy` command-line tool as its own zip. Unzip it and drag **MacCopy.app** into
+Applications. The builds are **Apple silicon only** (arm64); Intel Macs are not supported.
 
 <!-- When a release ships, point this link at the new zip, and read the "Not verified" list below before publishing. All releases: https://github.com/dparksports/mac-copy/releases -->
 
@@ -60,6 +62,8 @@ If macOS still refuses — or you prefer the terminal — this one line does the
 - **Import new photos in one pass** — everything the Mac hasn't seen before, and nothing else.
 - **Help in plain language** when the phone won't connect, and a diagnostics report with your
   serial numbers and folders redacted, if you ever need to ask for help.
+- **Open at login, if you want it** — a switch in Settings registers the app as a login item
+  (and can undo itself if macOS refuses).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Overview-dark.svg">
@@ -91,7 +95,8 @@ copy of anything important until you've checked what came across.
 
 You never have to build anything to use MacCopy — the downloads above are enough. But it's
 open source under the [Apache License 2.0](LICENSE), so if you'd like to see how it works or
-build your own copy, it's plain Swift: macOS 14 or later and the free Command Line Tools, no
+build your own copy, it's plain Swift: macOS 14 or later, a **Swift 6 toolchain** (the package
+is declared `swift-tools-version: 6.0`, so Xcode 16 or the matching open-source toolchain), no
 paid account.
 
     git clone https://github.com/dparksports/mac-copy.git
