@@ -1,33 +1,113 @@
 import AppKit
-import ServiceManagement
-import SwiftUI
-
 import MTPKit
+import Observation
 import SupportKit
+import SwiftUI
 import TransferKit
+
+// MARK: - App
+
+enum BrowserViewStyle: String, CaseIterable {
+    case grid
+    case list
+
+    var label: String {
+        switch self {
+        case .grid: return "Icons"
+        case .list: return "List"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .grid: return "square.grid.2x2"
+        case .list: return "list.bullet"
+        }
+    }
+}
+
+enum SidebarItem: Hashable {
+    case place(PlaceCategory)
+    case allFolders
+}
+
+@MainActor
+@Observable
+final class BrowserUIState {
+    var viewStyle: BrowserViewStyle = .list
+    var searchText = ""
+    var showingTransfers = false
+    var sidebarSelection: SidebarItem?
+    var sortOrder: [KeyPathComparator<PhoneObject>] = [
+        KeyPathComparator(\.name, order: .forward)
+    ]
+}
 
 // This file avoids SwiftUI's own property wrappers on purpose: with the Command Line Tools
 // (no full Xcode), SwiftUI's macro plugin isn't shipped, so @State and friends can't expand.
-// All state therefore lives in AppModel, which uses @Observable — that macro's plugin ships —
-// and every binding here is built by hand with Binding(get:set:).
+// UI-only state therefore lives in BrowserUIState (@Observable), and bindings use Binding(get:set:).
 
 @main
 struct MacCopyMain: App {
     let model = AppModel()
+    let ui = BrowserUIState()
 
     var body: some Scene {
         WindowGroup {
-            AppWindow(model: model)
-                .frame(minWidth: 780, minHeight: 560)
+            AppWindow(model: model, ui: ui)
+                .frame(minWidth: 860, minHeight: 580)
                 .onAppear { model.start() }
         }
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .newItem) {
+                Button("Import New Photos…") {
+                    Task { await model.scanForNewPhotos() }
+                }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(!model.diagnosis.isReady || model.isScanningForNewPhotos)
+
+                Divider()
+
+                Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
+                    Task { await model.downloadViaPanel() }
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!model.diagnosis.isReady || model.showingPlaces)
+
+                Button("Upload Files to Phone…") {
+                    Task { await model.uploadViaPanel() }
+                }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(!model.diagnosis.isReady)
+            }
+
             // Where Select All lives on the Mac. ⌘A itself is left to the system: whichever
             // thing has focus — the file list or a text field in a panel — keeps its own.
             CommandGroup(after: .textEditing) {
                 Button("Select All Files") { model.selectAllVisible() }
                     .disabled(!model.diagnosis.isReady || model.showingPlaces)
+            }
+
+            CommandGroup(after: .toolbar) {
+                Button("View as Icons") { ui.viewStyle = .grid }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("View as List") { ui.viewStyle = .list }
+                    .keyboardShortcut("2", modifiers: .command)
+
+                Divider()
+
+                Button("Enclosing Folder") {
+                    Task { await model.goUp() }
+                }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+                .disabled(model.path.isEmpty || !model.diagnosis.isReady)
+
+                Button("Refresh") {
+                    Task { await model.refresh() }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(!model.diagnosis.isReady)
             }
         }
 
@@ -41,35 +121,112 @@ struct MacCopyMain: App {
 
 struct AppWindow: View {
     var model: AppModel
+    var ui: BrowserUIState
 
     var body: some View {
-        VStack(spacing: 0) {
-            StatusBar(model: model)
-            Divider()
-            if !model.diagnosis.issues.isEmpty {
-                IssueList(model: model, issues: model.diagnosis.issues)
-                Divider()
-            }
-            if let error = model.listingError {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity)
-                Divider()
-            }
-            Browser(model: model)
-                .overlay(dropHighlight)
-                .dropDestination(for: URL.self) { urls, _ in
-                    guard !model.isDraggingOut else { return false }
-                    Task { await model.upload(urls) }
-                    return !urls.isEmpty
-                } isTargeted: { targeted in
-                    model.dropTargeted = targeted && model.session != nil && !model.isDraggingOut
+        NavigationSplitView {
+            PhoneSidebar(model: model, ui: ui)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 228, max: 280)
+        } detail: {
+            DetailPane(model: model, ui: ui)
+        }
+        .navigationTitle(windowTitle)
+        .navigationSubtitle(windowSubtitle)
+        .searchable(
+            text: Binding(get: { ui.searchText }, set: { ui.searchText = $0 }),
+            placement: .toolbar,
+            prompt: "Filter"
+        )
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    Task { await model.goUp() }
+                } label: {
+                    Label("Enclosing Folder", systemImage: "chevron.up")
                 }
-            // A plain stack child rather than safeAreaInset(edge: .bottom): the browser's List
-            // is AppKit-backed, and on macOS its scroll view doesn't reliably follow the frame
-            // change when a safe-area inset appears, so list rows kept drawing under the panel.
-            TransferPanel(model: model)
+                .disabled(model.path.isEmpty || !model.diagnosis.isReady)
+                .help("Go to the enclosing folder (⌘↑)")
+            }
+
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: Binding(get: { ui.viewStyle }, set: { ui.viewStyle = $0 })) {
+                    ForEach(BrowserViewStyle.allCases, id: \.self) { style in
+                        Label(style.label, systemImage: style.icon).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help("Switch between icon grid and detail list (⌘1 / ⌘2)")
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                if model.isListing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .help("Reading folder…")
+                }
+
+                Button {
+                    Task { await model.scanForNewPhotos() }
+                } label: {
+                    Label("Import New Photos", systemImage: "photo.on.rectangle.angled")
+                }
+                .disabled(!model.diagnosis.isReady || model.isScanningForNewPhotos)
+                .help("Copy photos and videos that haven't been brought over before (⌘I)")
+
+                if !model.queueItems.isEmpty {
+                    TransfersToolbarButton(model: model, ui: ui)
+                }
+
+                Menu {
+                    Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
+                        Task { await model.downloadViaPanel() }
+                    }
+                    Button("Upload Files…") {
+                        Task { await model.uploadViaPanel() }
+                    }
+                } label: {
+                    Label("Transfer", systemImage: "arrow.up.arrow.down.circle")
+                }
+                .disabled(!model.diagnosis.isReady)
+                .help("Save selected files or upload files to the phone")
+
+                Button {
+                    Task { await model.refresh() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .disabled(!model.diagnosis.isReady)
+                .help("Read the current folder again (⌘R)")
+
+                Button {
+                    model.showingDiagnostics = true
+                } label: {
+                    Label("Diagnostics", systemImage: "stethoscope")
+                }
+                .help("Export a redacted diagnostics report")
+            }
+        }
+        .onChange(of: model.diagnosis.isReady) { _, ready in
+            if ready && ui.sidebarSelection == nil {
+                if let first = model.places.first {
+                    ui.sidebarSelection = .place(first.category)
+                } else {
+                    ui.sidebarSelection = .allFolders
+                }
+            } else if !ready {
+                ui.sidebarSelection = nil
+            }
+        }
+        .onChange(of: model.browseMode) { _, mode in
+            if mode == .advanced {
+                ui.sidebarSelection = .allFolders
+            }
+        }
+        .onChange(of: model.queueItems.count) { oldCount, newCount in
+            if oldCount == 0 && newCount > 0 {
+                ui.showingTransfers = true
+            }
         }
         .sheet(item: Binding(
             get: { model.importPlan },
@@ -104,152 +261,612 @@ struct AppWindow: View {
         }
     }
 
+    private var windowTitle: String {
+        if let name = model.link.device?.name, !name.isEmpty {
+            return name
+        }
+        return "MacCopy"
+    }
+
+    private var windowSubtitle: String {
+        if model.diagnosis.isReady {
+            if let storageID = model.selectedStorage,
+               let storage = model.storages.first(where: { $0.id == storageID }) {
+                return storage.description
+            }
+            return "Connected"
+        }
+        return model.diagnosis.headline
+    }
+}
+
+// MARK: - Sidebar
+
+struct PhoneSidebar: View {
+    var model: AppModel
+    var ui: BrowserUIState
+
+    var body: some View {
+        List(selection: Binding(get: { ui.sidebarSelection }, set: { ui.sidebarSelection = $0 })) {
+            Section("Device") {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.link.device?.name ?? "No Phone")
+                            .font(.callout.weight(.medium))
+                            .lineLimit(1)
+                        Text(model.diagnosis.isReady ? "Ready" : model.diagnosis.headline)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 2)
+
+                if model.diagnosis.isReady && model.storages.count > 1 {
+                    Picker("Storage", selection: Binding(
+                        get: { model.selectedStorage ?? model.storages.first?.id },
+                        set: { if let id = $0 { Task { await model.selectStorage(id) } } }
+                    )) {
+                        ForEach(model.storages) { storage in
+                            Text(storage.description).tag(storage.id)
+                        }
+                    }
+                    .labelsHidden()
+                }
+            }
+
+            if model.diagnosis.isReady {
+                if !model.places.isEmpty {
+                    Section("Places") {
+                        ForEach(model.places) { place in
+                            Label(place.name, systemImage: place.icon)
+                                .tag(SidebarItem.place(place.category))
+                                .contextMenu {
+                                    Button("Open") { openPlace(place) }
+                                    Button("Save Everything in “\(place.name)”…") {
+                                        Task { await model.downloadPlaceViaPanel(place) }
+                                    }
+                                    Divider()
+                                    Button("Choose Folder…") {
+                                        Task { await model.beginFolderPicker(for: place.category) }
+                                    }
+                                }
+                        }
+                    }
+                }
+
+                Section("Browse") {
+                    Label("All Folders", systemImage: "folder")
+                        .tag(SidebarItem.allFolders)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .onChange(of: ui.sidebarSelection) { _, item in
+            guard let item, model.diagnosis.isReady else { return }
+            switch item {
+            case .place(let category):
+                if let place = model.places.first(where: { $0.category == category }) {
+                    openPlace(place)
+                }
+            case .allFolders:
+                if model.browseMode != .advanced {
+                    model.browseMode = .advanced
+                    ui.viewStyle = .list
+                }
+            }
+        }
+    }
+
+    private func openPlace(_ place: PhonePlace) {
+        model.browseMode = .simple
+        if place.category == .photos || place.category == .screenshots {
+            ui.viewStyle = .grid
+        } else {
+            ui.viewStyle = .list
+        }
+        Task { await model.openPlace(place) }
+    }
+
+    private var statusColor: Color {
+        if model.diagnosis.isReady { return .green }
+        if model.link.device != nil { return .orange }
+        return .secondary
+    }
+}
+
+// MARK: - Detail Pane
+
+struct DetailPane: View {
+    var model: AppModel
+    var ui: BrowserUIState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !model.diagnosis.isReady {
+                ConnectionIssuesView(model: model)
+            } else {
+                if let error = model.listingError {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(error)
+                            .font(.callout)
+                        Spacer()
+                        Button("Retry") { Task { await model.refresh() } }
+                            .controlSize(.small)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.orange.opacity(0.08))
+                    Divider()
+                }
+
+                browserContent
+                    .overlay(dropHighlight)
+                    .dropDestination(for: URL.self) { urls, _ in
+                        guard !model.isDraggingOut else { return false }
+                        Task { await model.upload(urls) }
+                        return !urls.isEmpty
+                    } isTargeted: { targeted in
+                        model.dropTargeted = targeted && model.session != nil && !model.isDraggingOut
+                    }
+
+                Divider()
+                BottomStatusBar(model: model, visibleCount: filteredEntries.count)
+            }
+        }
+    }
+
+    @ViewBuilder private var browserContent: some View {
+        if model.showingPlaces {
+            if model.places.isEmpty && !model.isListing {
+                ContentUnavailableView(
+                    "No Standard Places Found",
+                    systemImage: "folder.badge.questionmark",
+                    description: Text("Switch to All Folders in the sidebar to browse the phone.")
+                )
+            } else {
+                PlacesOverviewGrid(model: model, ui: ui)
+            }
+        } else if filteredEntries.isEmpty && !model.isListing && model.listingError == nil {
+            ContentUnavailableView(
+                ui.searchText.isEmpty ? "This Folder Is Empty" : "No Matching Files",
+                systemImage: ui.searchText.isEmpty ? "folder" : "magnifyingglass",
+                description: Text(ui.searchText.isEmpty
+                    ? "Drop files here to copy them to the phone."
+                    : "No items match “\(ui.searchText)”.")
+            )
+        } else {
+            switch ui.viewStyle {
+            case .grid:
+                FileGridView(model: model, entries: sortedEntries)
+            case .list:
+                FileTableView(
+                    model: model,
+                    entries: sortedEntries,
+                    sortOrder: Binding(get: { ui.sortOrder }, set: { ui.sortOrder = $0 })
+                )
+            }
+        }
+    }
+
+    private var filteredEntries: [PhoneObject] {
+        guard !ui.searchText.isEmpty else { return model.entries }
+        return model.entries.filter { $0.name.localizedCaseInsensitiveContains(ui.searchText) }
+    }
+
+    private var sortedEntries: [PhoneObject] {
+        filteredEntries.sorted { lhs, rhs in
+            if lhs.isDirectory != rhs.isDirectory {
+                return lhs.isDirectory
+            }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
     @ViewBuilder private var dropHighlight: some View {
         if model.dropTargeted {
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color.accentColor, lineWidth: 3)
-                .padding(4)
+                .background(Color.accentColor.opacity(0.06).clipShape(RoundedRectangle(cornerRadius: 10)))
+                .padding(6)
                 .allowsHitTesting(false)
         }
     }
 }
 
-// MARK: - Status bar
+// MARK: - Places Overview
 
-struct StatusBar: View {
+struct PlacesOverviewGrid: View {
     var model: AppModel
+    var ui: BrowserUIState
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 14)
+    ]
 
     var body: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(model.diagnosis.isReady ? Color.green : (model.link.device != nil ? Color.orange : Color.gray))
-                .frame(width: 9, height: 9)
-            Text(model.diagnosis.headline)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if model.isListing {
-                ProgressView().controlSize(.small)
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(model.places) { place in
+                    Button {
+                        if place.category == .photos || place.category == .screenshots {
+                            ui.viewStyle = .grid
+                        } else {
+                            ui.viewStyle = .list
+                        }
+                        Task { await model.openPlace(place) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: place.icon)
+                                .font(.system(size: 22))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 36, height: 36)
+                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(place.name)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text(place.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(14)
+                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Open") { Task { await model.openPlace(place) } }
+                        Button("Save Everything in “\(place.name)”…") {
+                            Task { await model.downloadPlaceViaPanel(place) }
+                        }
+                        Divider()
+                        Button("Choose Folder…") {
+                            Task { await model.beginFolderPicker(for: place.category) }
+                        }
+                    }
+                }
             }
-            Spacer()
-            Button {
-                Task { await model.scanForNewPhotos() }
-            } label: {
-                Label("Import New Photos", systemImage: "photo.on.rectangle.angled")
-            }
-            .disabled(!model.diagnosis.isReady || model.isScanningForNewPhotos)
-            .help("Copies the phone's photos and videos that haven't been brought over before.")
-
-            Button {
-                model.showingDiagnostics = true
-            } label: {
-                Image(systemName: "stethoscope")
-            }
-            .help("Export a diagnostics report.")
-
-            Button {
-                Task { await model.refresh() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .disabled(!model.diagnosis.isReady)
-            .help("Read the folder again.")
+            .padding(20)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 }
 
-// MARK: - Issues
+// MARK: - File Grid & Table
 
-struct IssueList: View {
+struct FileGridView: View {
     var model: AppModel
-    let issues: [ConnectionIssue]
+    let entries: [PhoneObject]
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 128, maximum: 156), spacing: 14)
+    ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(issues) { issue in
-                IssueCard(model: model, issue: issue)
-                if issue.id != issues.last?.id { Divider().padding(.leading, 12) }
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(entries) { entry in
+                    FileGridCard(
+                        entry: entry,
+                        isSelected: model.selection.contains(entry.handle),
+                        thumbnail: model.thumbnail(for: entry)
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        Task { await model.open(entry) }
+                    }
+                    .onTapGesture {
+                        toggleSelection(for: entry)
+                    }
+                    .contextMenu {
+                        Button(AppModel.saveMenuTitle(count: contextHandles(for: entry).count, firstName: entry.name)) {
+                            let handles = contextHandles(for: entry)
+                            Task { await model.downloadViaPanel(handles: handles) }
+                        }
+                        Divider()
+                        Button("Refresh") { Task { await model.refresh() } }
+                    }
+                }
             }
+            .padding(16)
         }
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.5))
+        .background(FileDragSource(model: model))
+    }
+
+    private func toggleSelection(for entry: PhoneObject) {
+        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        if flags.contains(.command) {
+            if model.selection.contains(entry.handle) {
+                model.selection.remove(entry.handle)
+            } else {
+                model.selection.insert(entry.handle)
+            }
+        } else if flags.contains(.shift),
+                  let lastSelected = model.selection.first,
+                  let start = entries.firstIndex(where: { $0.handle == lastSelected }),
+                  let end = entries.firstIndex(where: { $0.handle == entry.handle }) {
+            let range = min(start, end)...max(start, end)
+            for item in entries[range] {
+                model.selection.insert(item.handle)
+            }
+        } else {
+            model.selection = [entry.handle]
+        }
+    }
+
+    private func contextHandles(for entry: PhoneObject) -> Set<UInt32> {
+        model.selection.contains(entry.handle) ? model.selection : [entry.handle]
     }
 }
 
-struct IssueCard: View {
-    var model: AppModel
-    let issue: ConnectionIssue
+struct FileGridCard: View {
+    let entry: PhoneObject
+    let isSelected: Bool
+    let thumbnail: NSImage?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(issue.title, systemImage: icon)
-                .font(.headline)
-            Text(issue.explanation)
-                .foregroundStyle(.secondary)
-            ForEach(Array(issue.steps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("\(index + 1).").monospacedDigit().foregroundStyle(.secondary)
-                    Text(step)
+        VStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+                    .frame(height: 108)
+                    .overlay {
+                        if let thumbnail {
+                            Image(nsImage: thumbnail)
+                                .resizable()
+                                .interpolation(.medium)
+                                .aspectRatio(contentMode: .fill)
+                                .frame(height: 108)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        } else {
+                            Image(systemName: icon)
+                                .font(.system(size: 34))
+                                .foregroundStyle(entry.isDirectory ? Color.accentColor : Color.secondary)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2.5 : 1)
+                    )
+
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white, Color.accentColor)
+                        .padding(6)
                 }
             }
-            if let address = issue.settingsAddress {
-                Button("Open System Settings") {
-                    NSWorkspace.shared.open(address)
-                }
-            }
-            if case .heldByAnotherApp(_, let holder) = issue, let holder {
-                holderActions(for: holder)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 
-    /// What the card offers when something has the phone open. Apple's import service gets
-    /// the switches about its claiming; any other running app — Brave, Android File
-    /// Transfer, Photos — gets a quit button, in the person's own hands.
-    @ViewBuilder private func holderActions(for holder: DeviceHolder) -> some View {
-        if holder.isApplePhotoImporter {
-            photoImporterActions
-        } else if holder.isQuittableApp {
-            Button("Quit \(holder.displayName) and Try Again") {
-                model.quitHolder(holder)
-            }
-            Text("Asks \(holder.displayName) to quit the usual way, so it can save what it's doing first. MacCopy tries the phone again once it's gone.")
+            Text(entry.name)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .truncationMode(.middle)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
         }
-    }
-
-    @ViewBuilder private var photoImporterActions: some View {
-        if model.photoImportClaimsAtPlugIn {
-            Button("Stop it claiming the phone automatically") {
-                model.setPhotoImportAutoGrab(false)
-            }
-            Text("This switches off Apple's automatic import scan for phones. Imports you start by hand in Photos keep working, and it can be switched back on in MacCopy's settings.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        if model.photoImportDaemonDisabled != true {
-            Button("Disable the importer entirely…") {
-                model.requestDisablePhotoImporter()
-            }
-            Text("Until it's switched back on, Photos and Image Capture can't import from any camera.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        if let error = model.photoImportError {
-            Text(error)
-                .font(.caption)
-                .foregroundStyle(.red)
-        }
+        .padding(6)
+        .background(isSelected ? Color.accentColor.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var icon: String {
+        if entry.isDirectory { return "folder.fill" }
+        switch entry.kind {
+        case .image: return "photo"
+        case .video: return "video.fill"
+        case .audio: return "music.note"
+        default: return "doc"
+        }
+    }
+}
+
+struct FileTableView: View {
+    var model: AppModel
+    let entries: [PhoneObject]
+    var sortOrder: Binding<[KeyPathComparator<PhoneObject>]>
+
+    var body: some View {
+        Table(entries, selection: Binding(
+            get: { model.selection },
+            set: { model.selection = $0 }
+        ), sortOrder: sortOrder) {
+            TableColumn("Name") { entry in
+                HStack(spacing: 8) {
+                    if let thumbnail = model.thumbnail(for: entry) {
+                        Image(nsImage: thumbnail)
+                            .resizable()
+                            .interpolation(.medium)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 22, height: 22)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    } else {
+                        Image(systemName: icon(for: entry))
+                            .foregroundStyle(entry.isDirectory ? Color.accentColor : Color.secondary)
+                            .frame(width: 22, height: 22)
+                    }
+                    Text(entry.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .width(min: 220, ideal: 340)
+
+            TableColumn("Kind") { entry in
+                Text(kindLabel(for: entry))
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 80, ideal: 100, max: 130)
+
+            TableColumn("Size") { entry in
+                Text(entry.isDirectory ? "—" : (entry.isSizeKnown ? ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file) : "—"))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 70, ideal: 90, max: 110)
+
+            TableColumn("Modified") { entry in
+                Text(entry.modified.map { Self.dateFormatter.string(from: $0) } ?? "—")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 120, ideal: 150, max: 180)
+        }
+        .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .background(FileDragSource(model: model))
+        .contextMenu(forSelectionType: UInt32.self) { handles in
+            let chosen = entries.filter { handles.contains($0.handle) }
+            Button(AppModel.saveMenuTitle(count: chosen.count, firstName: chosen.first?.name)) {
+                Task { await model.downloadViaPanel(handles: handles) }
+            }
+            Divider()
+            Button("Refresh") { Task { await model.refresh() } }
+        } primaryAction: { handles in
+            if let handle = handles.first, let entry = entries.first(where: { $0.handle == handle }) {
+                Task { await model.open(entry) }
+            }
+        }
+    }
+
+    private func icon(for entry: PhoneObject) -> String {
+        if entry.isDirectory { return "folder.fill" }
+        switch entry.kind {
+        case .image: return "photo"
+        case .video: return "video.fill"
+        case .audio: return "music.note"
+        default: return "doc"
+        }
+    }
+
+    private func kindLabel(for entry: PhoneObject) -> String {
+        if entry.isDirectory { return "Folder" }
+        switch entry.kind {
+        case .image: return "Image"
+        case .video: return "Video"
+        case .audio: return "Audio"
+        default: return "Document"
+        }
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter
+    }()
+}
+
+// MARK: - Bottom Status Bar
+
+struct BottomStatusBar: View {
+    var model: AppModel
+    let visibleCount: Int
+
+    var body: some View {
+        HStack(spacing: 10) {
+            breadcrumb
+            Spacer()
+            if !model.showingPlaces {
+                if model.selection.isEmpty {
+                    Text("\(visibleCount) \(visibleCount == 1 ? "item" : "items")")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(model.selectionSummary)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Button("Clear") { model.selection = [] }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                    Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
+                        Task { await model.downloadViaPanel() }
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(.bar)
+    }
+
+    private var breadcrumb: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(model.breadcrumb.enumerated()), id: \.offset) { index, name in
+                if index > 0 {
+                    Image(systemName: "chevron.compact.right")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Button(name.truncated(to: 24)) {
+                    Task { await model.popTo(index) }
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(index == model.breadcrumb.count - 1 ? Color.primary : Color.secondary)
+                .disabled(index > model.path.count || !model.diagnosis.isReady)
+            }
+        }
+    }
+}
+
+// MARK: - Connection & Issues
+
+struct ConnectionIssuesView: View {
+    var model: AppModel
+
+    var body: some View {
+        if model.diagnosis.issues.count == 1, let only = model.diagnosis.issues.first {
+            ContentUnavailableView {
+                Label(only.title, systemImage: icon(for: only))
+            } description: {
+                VStack(spacing: 8) {
+                    Text(only.explanation)
+                    if !only.steps.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(only.steps.enumerated()), id: \.offset) { index, step in
+                                Text("\(index + 1). \(step)")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+            } actions: {
+                IssueActionButtons(model: model, issue: only)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(model.diagnosis.issues) { issue in
+                        IssueCard(model: model, issue: issue)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                .padding(20)
+            }
+        }
+    }
+
+    private func icon(for issue: ConnectionIssue) -> String {
         switch issue {
         case .noPhoneFound: return "iphone.slash"
-        case .fileTransferOff: return "bolt"
+        case .fileTransferOff: return "cable.connector"
         case .heldByAnotherApp: return "person.badge.key"
         case .phoneNotResponding: return "questionmark.diamond"
         case .phoneIsFull: return "externaldrive.badge.exclamationmark"
@@ -260,241 +877,260 @@ struct IssueCard: View {
     }
 }
 
-// MARK: - Browser
+struct IssueCard: View {
+    var model: AppModel
+    let issue: ConnectionIssue
 
-struct Browser: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(issue.title, systemImage: icon)
+                .font(.headline)
+            Text(issue.explanation)
+                .foregroundStyle(.secondary)
+            ForEach(Array(issue.steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(index + 1).").monospacedDigit().foregroundStyle(.secondary)
+                    Text(step)
+                }
+            }
+            IssueActionButtons(model: model, issue: issue)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var icon: String {
+        switch issue {
+        case .noPhoneFound: return "iphone.slash"
+        case .fileTransferOff: return "cable.connector"
+        case .heldByAnotherApp: return "person.badge.key"
+        case .phoneNotResponding: return "questionmark.diamond"
+        case .phoneIsFull: return "externaldrive.badge.exclamationmark"
+        case .phoneSharesNoStorage: return "lock.iphone"
+        case .folderKeptByAndroid: return "folder.badge.questionmark"
+        case .finderVolumeNotEnabled: return "menubar.dock.rectangle"
+        }
+    }
+}
+
+struct IssueActionButtons: View {
+    var model: AppModel
+    let issue: ConnectionIssue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let address = issue.settingsAddress {
+                Button("Open System Settings") {
+                    NSWorkspace.shared.open(address)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            if case .heldByAnotherApp(_, let holder) = issue, let holder {
+                if holder.isApplePhotoImporter {
+                    photoImporterActions
+                } else if holder.isQuittableApp {
+                    Button("Quit \(holder.displayName) and Try Again") {
+                        model.quitHolder(holder)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Text("Asks \(holder.displayName) to quit cleanly, then tries the phone again.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var photoImporterActions: some View {
+        HStack(spacing: 10) {
+            if model.photoImportClaimsAtPlugIn {
+                Button("Stop Auto-Claiming") {
+                    model.setPhotoImportAutoGrab(false)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            if model.photoImportDaemonDisabled != true {
+                Button("Disable Importer…") {
+                    model.requestDisablePhotoImporter()
+                }
+            }
+        }
+        if let error = model.photoImportError {
+            Text(error)
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
+    }
+}
+
+// MARK: - Transfers Popover
+
+struct TransfersToolbarButton: View {
+    var model: AppModel
+    var ui: BrowserUIState
+
+    var body: some View {
+        let summary = model.queueSummary
+        Button {
+            ui.showingTransfers.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                if let fraction = summary.fraction {
+                    ProgressView(value: fraction)
+                        .progressViewStyle(.circular)
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.down.circle")
+                }
+                Text("\(model.queueItems.count)")
+                    .monospacedDigit()
+                    .font(.caption.weight(.medium))
+            }
+        }
+        .help("Show active and recent transfers")
+        .popover(
+            isPresented: Binding(get: { ui.showingTransfers }, set: { ui.showingTransfers = $0 }),
+            arrowEdge: .bottom
+        ) {
+            TransferPanel(model: model)
+                .frame(width: 460)
+        }
+    }
+}
+
+struct TransferPanel: View {
     var model: AppModel
 
     var body: some View {
         VStack(spacing: 0) {
+            let summary = model.queueSummary
             HStack(spacing: 8) {
-                Picker("Browse", selection: Binding(
-                    get: { model.browseMode },
-                    set: { model.browseMode = $0 }
-                )) {
-                    ForEach(BrowseMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+                Text("Transfers").font(.headline)
+                Text(summary.countText).monospacedDigit().foregroundStyle(.secondary)
+                if let bytes = summary.bytesText {
+                    Text(bytes).monospacedDigit().foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(!model.diagnosis.isReady)
-                .help("Photos & files shows the folders people usually want. All folders browses the whole phone.")
-
-                Button {
-                    Task { await model.goUp() }
-                } label: {
-                    Image(systemName: "chevron.up")
-                }
-                .disabled(model.path.isEmpty || !model.diagnosis.isReady)
-                .help("Up one folder.")
-
-                breadcrumb
-
                 Spacer()
-
-                if model.storages.count > 1 {
-                    Picker("Storage", selection: Binding(
-                        get: { model.selectedStorage ?? model.storages.first?.id },
-                        set: { if let id = $0 { Task { await model.selectStorage(id) } } }
-                    )) {
-                        ForEach(model.storages) { storage in
-                            Text(storage.description).tag(storage.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-
-                Menu {
-                    Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
-                        Task { await model.downloadViaPanel() }
-                    }
-                    Button("Upload Files…") { Task { await model.uploadViaPanel() } }
-                } label: {
-                    Label("Transfer", systemImage: "arrow.up.arrow.down")
-                }
-                .disabled(!model.diagnosis.isReady)
-                .fixedSize()
+                Button("Pause") { model.pauseAll() }
+                    .controlSize(.small)
+                Button("Resume") { model.resumeAll() }
+                    .controlSize(.small)
+                Button("Clear") { model.clearFinished() }
+                    .controlSize(.small)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
 
+            if let fraction = summary.fraction {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
             Divider()
 
-            if !model.showingPlaces {
-                selectionBar
-                Divider()
+            List(model.queueItems) { entry in
+                TransferRow(entry: entry, model: model)
             }
-
-            if listingIsEmpty && !model.isListing && model.listingError == nil {
-                ContentUnavailableView(
-                    "Nothing here",
-                    systemImage: "folder",
-                    description: Text(emptyDescription)
-                )
-            } else {
-                fileList
-            }
+            .listStyle(.inset)
+            .frame(height: min(CGFloat(model.queueItems.count) * 38 + 16, 260))
         }
-    }
-
-    private var listingIsEmpty: Bool {
-        model.showingPlaces ? model.places.isEmpty : model.entries.isEmpty
-    }
-
-    /// The strip above the list. With nothing picked it teaches the standard picks; once
-    /// files are picked it says how many and how big, with the one-button way to queue the
-    /// whole pick for download.
-    @ViewBuilder private var selectionBar: some View {
-        if model.selection.isEmpty {
-            HStack(spacing: 6) {
-                Text("⌘-click files to pick them one at a time, ⇧-click for a run of files. With nothing picked, saving copies the whole folder.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-        } else {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color.accentColor)
-                Text(model.selectionSummary)
-                    .font(.callout)
-                    .monospacedDigit()
-                Spacer()
-                Button("Clear") { model.selection = [] }
-                    .help("Deselect every file.")
-                Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
-                    Task { await model.downloadViaPanel() }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background(Color.accentColor.opacity(0.07))
-        }
-    }
-
-    private var emptyDescription: String {
-        if !model.diagnosis.isReady { return "Connect a phone to see its files." }
-        if model.showingPlaces {
-            return "This phone doesn't share the usual folders. Switch to All folders to browse everything."
-        }
-        return "This folder is empty."
-    }
-
-    private var breadcrumb: some View {
-        HStack(spacing: 2) {
-            ForEach(Array(model.breadcrumb.enumerated()), id: \.offset) { index, name in
-                if index > 0 {
-                    Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary)
-                }
-                Button(name.truncated(to: 24)) {
-                    Task { await model.popTo(index) }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(index == model.breadcrumb.count - 1 ? Color.primary : Color.secondary)
-                .disabled(index > model.path.count || !model.diagnosis.isReady)
-            }
-        }
-    }
-
-    private var fileList: some View {
-        List(selection: Binding(
-            get: { model.selection },
-            set: { model.selection = $0 }
-        )) {
-            if model.showingPlaces {
-                ForEach(model.places) { place in
-                    PlaceRow(model: model, place: place)
-                }
-            } else {
-                ForEach(model.entries) { entry in
-                    fileRow(entry)
-                }
-            }
-        }
-        .listStyle(.inset)
-        .background(FileDragSource(model: model))
-        .contextMenu(forSelectionType: UInt32.self) { handles in
-            if !model.showingPlaces {
-                let chosen = model.entries.filter { handles.contains($0.handle) }
-                // The menu acts on the rows it was invoked on. macOS doesn't fold a
-                // right-clicked row into the List's selection, so acting on the selection
-                // alone would save whichever file was picked before.
-                Button(AppModel.saveMenuTitle(count: chosen.count, firstName: chosen.first?.name)) {
-                    Task { await model.downloadViaPanel(handles: handles) }
-                }
-                Divider()
-            }
-            Button("Refresh") { Task { await model.refresh() } }
-        } primaryAction: { handles in
-            if !model.showingPlaces, let handle = handles.first, let entry = model.entries.first(where: { $0.handle == handle }) {
-                Task { await model.open(entry) }
-            }
-        }
-    }
-
-    private func fileRow(_ entry: PhoneObject) -> some View {
-        let isSelected = model.selection.contains(entry.handle)
-        return EntryRow(entry: entry, isSelected: isSelected, thumbnail: model.thumbnail(for: entry))
-            .tag(entry.handle)
-            .listRowBackground(
-                // The pick has to be readable at a glance — a faint wash alone doesn't carry
-                // it, so a picked row is filled, outlined, and ticked (in EntryRow).
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? Color.accentColor.opacity(0.25) : Color.clear)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(Color.accentColor.opacity(isSelected ? 0.5 : 0), lineWidth: 1)
-                    )
-            )
-            .contentShape(Rectangle())
-        // Clicks are left entirely to the List, so the standard picks work: plain click
-        // replaces the pick, ⌘-click adds or removes one file, ⇧-click takes a run, ⌘A takes
-        // everything. A tap gesture here is redundant with the context menu's double-click
-        // action and is known to fight the List's selection on macOS.
     }
 }
 
-/// One friendly destination of simple mode: Photos, Downloads and friends.
-struct PlaceRow: View {
+struct TransferRow: View {
+    let entry: QueueEntry
     var model: AppModel
-    let place: PhonePlace
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: place.icon)
-                .font(.system(size: 16))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(place.name).font(.system(size: 14, weight: .medium))
-                Text(place.subtitle).font(.caption).foregroundStyle(.secondary)
-            }
+        HStack(spacing: 8) {
+            Image(systemName: entry.transfer.direction == .download ? "arrow.down.circle" : "arrow.up.circle")
+                .foregroundStyle(color)
+            Text(entry.name).lineLimit(1).truncationMode(.middle)
             Spacer()
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            Task { await model.openPlace(place) }
-        }
-        .contextMenu {
-            Button("Open") { Task { await model.openPlace(place) } }
-            Button("Save Everything in “\(place.name)”…") {
-                Task { await model.downloadPlaceViaPanel(place) }
+            switch entry.state {
+            case .running(let progress, _, let total):
+                ProgressView(value: progress)
+                    .frame(width: 110)
+                Text(bytesText(progress: progress, total: total))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .frame(width: 92, alignment: .trailing)
+            case .waiting:
+                stateLabel("waiting")
+            case .paused(let reason):
+                stateLabel(reason.message)
+                Button("Cancel") { model.cancel(entry) }
+                    .controlSize(.small)
+            case .finished(.copied(let bytes, _)), .finished(.replaced(let bytes, _)):
+                Text("\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) ✓")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .finished(.skipped(let reason)):
+                Text(reasonText(reason))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .finished:
+                EmptyView()
+            case .failed(let failure):
+                Text(failure.message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Button("Retry") { model.retry(entry) }
+                    .controlSize(.small)
+            case .cancelled:
+                Text("Cancelled")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Retry") { model.retry(entry) }
+                    .controlSize(.small)
             }
-            Divider()
-            Button("Choose folder…") { Task { await model.beginFolderPicker(for: place.category) } }
+            Button {
+                model.remove(entry)
+            } label: {
+                Image(systemName: "xmark").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(entry.state.isRunning)
+        }
+        .padding(.vertical, 2)
+        .help(entry.transfer.localURL.path)
+    }
+
+    private func bytesText(progress: Double, total: UInt64?) -> String {
+        if let total, total > 0 {
+            let copied = Int64((Double(total) * progress).rounded())
+            let format = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+            return "\(format(copied)) of \(format(Int64(total)))"
+        }
+        return "\(Int((progress * 100).rounded()))%"
+    }
+
+    private var color: Color {
+        switch entry.state {
+        case .failed: return .red
+        case .finished: return .green
+        default: return .accentColor
+        }
+    }
+
+    private func stateLabel(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    }
+
+    private func reasonText(_ reason: SkipReason) -> String {
+        switch reason {
+        case .alreadyThere, .sameFile: return "already on this Mac"
+        case .alreadyOnPhone: return "already on the phone"
         }
     }
 }
 
-/// Picks a folder on the phone for a place to point at: the phone's own folders, browsed from
-/// the storage's root, not an NSOpenPanel.
+// MARK: - Sheets
+
 struct ChooseFolderSheet: View {
     var model: AppModel
     let category: PlaceCategory
@@ -510,7 +1146,7 @@ struct ChooseFolderSheet: View {
                     Image(systemName: "chevron.up")
                 }
                 .disabled(model.pickerRoute.isEmpty)
-                ForEach(Array(model.pickerRoute.enumerated()), id: \.offset) { index, name in
+                ForEach(Array(model.pickerRoute.enumerated()), id: \.offset) { _, name in
                     Text("›").foregroundStyle(.tertiary)
                     Text(name).font(.callout)
                 }
@@ -552,206 +1188,13 @@ struct ChooseFolderSheet: View {
     }
 }
 
-private extension String {
-    func truncated(to length: Int) -> String {
-        count <= length ? self : prefix(length - 1) + "…"
-    }
-}
-
-struct EntryRow: View {
-    let entry: PhoneObject
-    var isSelected = false
-    var thumbnail: NSImage?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            // The tick is the pick's second cue, alongside the row's fill and outline: it
-            // reads as "this file is in the next download". Reserved at full width either
-            // way, so rows don't shift as the selection moves.
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(isSelected ? Color.accentColor : Color.clear)
-                .frame(width: 16)
-            // The file itself when its picture has arrived, its kind's icon until then. Both
-            // branches share one frame, so rows keep their shape either way.
-            if let thumbnail {
-                Image(nsImage: thumbnail)
-                    .resizable()
-                    .interpolation(.medium)
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 24, height: 24)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: icon)
-                    .foregroundStyle(entry.isDirectory ? Color.accentColor : Color.secondary)
-                    .frame(width: 24, height: 24)
-            }
-            Text(entry.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer()
-            if entry.isDirectory {
-                Text("folder").foregroundStyle(.tertiary)
-            } else {
-                Text(entry.isSizeKnown ? ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file) : "—")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 70, alignment: .trailing)
-                Text(entry.modified.map { Self.dateFormatter.string(from: $0) } ?? "")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 110)
-            }
-        }
-        .padding(.vertical, 1)
-    }
-
-    private var icon: String {
-        if entry.isDirectory { return "folder.fill" }
-        switch entry.kind {
-        case .image: return "photo"
-        case .video: return "video.fill"
-        case .audio: return "music.note"
-        default: return "doc"
-        }
-    }
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .short
-        return formatter
-    }()
-}
-
-// MARK: - Transfer panel
-
-struct TransferPanel: View {
-    var model: AppModel
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if !model.queueItems.isEmpty {
-                let summary = model.queueSummary
-                Divider()
-                HStack(spacing: 8) {
-                    Text("Transfers").font(.headline)
-                    Text(summary.countText).monospacedDigit().foregroundStyle(.secondary)
-                    if let bytes = summary.bytesText {
-                        Text(bytes).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Pause") { model.pauseAll() }
-                    Button("Resume") { model.resumeAll() }
-                    Button("Clear Finished") { model.clearFinished() }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                if let fraction = summary.fraction {
-                    ProgressView(value: fraction)
-                        .progressViewStyle(.linear)
-                        .controlSize(.small)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 6)
-                }
-                Divider()
-                List(model.queueItems) { entry in
-                    TransferRow(entry: entry, model: model)
-                }
-                .listStyle(.inset)
-                .frame(height: min(CGFloat(model.queueItems.count) * 34 + 16, 190))
-            }
-        }
-    }
-}
-
-struct TransferRow: View {
-    let entry: QueueEntry
-    var model: AppModel
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: entry.transfer.direction == .download ? "arrow.down.circle" : "arrow.up.circle")
-                .foregroundStyle(color)
-            Text(entry.name).lineLimit(1).truncationMode(.middle)
-            Spacer()
-            switch entry.state {
-            case .running(let progress, _, let total):
-                ProgressView(value: progress)
-                    .frame(width: 130)
-                Text(bytesText(progress: progress, total: total))
-                    .monospacedDigit()
-                    .frame(width: 96, alignment: .trailing)
-            case .waiting:
-                stateLabel("waiting")
-            case .paused(let reason):
-                stateLabel(reason.message)
-                Button("Cancel") { model.cancel(entry) }
-            case .finished(.copied(let bytes, _)), .finished(.replaced(let bytes, _)):
-                Text("\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) ✓")
-                    .foregroundStyle(.secondary)
-            case .finished(.skipped(let reason)):
-                Text(reasonText(reason)).foregroundStyle(.secondary)
-            case .finished:
-                EmptyView()
-            case .failed(let failure):
-                Text(failure.message).foregroundStyle(.red).lineLimit(1).truncationMode(.tail)
-                Button("Retry") { model.retry(entry) }
-            case .cancelled:
-                Text("Cancelled").foregroundStyle(.secondary)
-                Button("Retry") { model.retry(entry) }
-            }
-            Button {
-                model.remove(entry)
-            } label: {
-                Image(systemName: "xmark").foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(entry.state.isRunning)
-        }
-        .padding(.vertical, 2)
-        .help(entry.transfer.localURL.path)
-    }
-
-    /// "2.1 of 3.5 MB" while the total is known; percent alone when it isn't.
-    private func bytesText(progress: Double, total: UInt64?) -> String {
-        if let total, total > 0 {
-            let copied = Int64((Double(total) * progress).rounded())
-            let format = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-            return "\(format(copied)) of \(format(Int64(total)))"
-        }
-        return "\(Int((progress * 100).rounded()))%"
-    }
-
-    private var color: Color {
-        switch entry.state {
-        case .failed: return .red
-        case .finished: return .green
-        default: return .accentColor
-        }
-    }
-
-    private func stateLabel(_ text: String) -> some View {
-        Text(text).foregroundStyle(.secondary).lineLimit(1)
-    }
-
-    private func reasonText(_ reason: SkipReason) -> String {
-        switch reason {
-        case .alreadyThere, .sameFile: return "already on this Mac"
-        case .alreadyOnPhone: return "already on the phone"
-        }
-    }
-}
-
-// MARK: - Import sheet
-
 struct ImportSheet: View {
     var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let plan = model.importPlan {
-                Label("New photos", systemImage: "photo.on.rectangle.angled")
+                Label("Import New Photos", systemImage: "photo.on.rectangle.angled")
                     .font(.headline)
 
                 let photos = plan.candidates.filter(\.object.isImage).count
@@ -767,6 +1210,7 @@ struct ImportSheet: View {
                     Text(plan.destination?.path ?? "—")
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    Spacer()
                     Button("Choose…") {
                         Task {
                             if let url = pickDirectory("Where should the new photos go?") {
@@ -799,8 +1243,6 @@ struct ImportSheet: View {
         .frame(width: 460)
     }
 }
-
-// MARK: - Diagnostics sheet
 
 struct DiagnosticsSheet: View {
     var model: AppModel
@@ -842,6 +1284,16 @@ struct SettingsView: View {
     var model: AppModel
 
     var body: some View {
+        TabView {
+            generalTab
+                .tabItem { Label("General", systemImage: "gearshape") }
+            importerTab
+                .tabItem { Label("Photo Import", systemImage: "photo.on.rectangle") }
+        }
+        .frame(width: 480, height: 390)
+    }
+
+    private var generalTab: some View {
         Form {
             Section("When a file name is already taken") {
                 Picker("Downloading to this Mac:", selection: Binding(
@@ -861,45 +1313,8 @@ struct SettingsView: View {
                     }
                 }
             }
-            Section("Plugging in the phone") {
-                Toggle("Let Apple's photo importer claim the phone automatically", isOn: Binding(
-                    get: { model.photoImportClaimsAtPlugIn },
-                    set: { model.setPhotoImportAutoGrab($0) }
-                ))
-                Toggle("Ask Apple's photo importer to stand down when it grabs the phone", isOn: Binding(
-                    get: { model.autoStandDownPhotoImporter },
-                    set: { model.autoStandDownPhotoImporter = $0 }
-                ))
-                Text("Plugging a phone in wakes Apple's import service, which claims it before anything else can open it. With this on, MacCopy politely asks it to stop — launchd runs it again the moment Photos or Image Capture really needs it, so imports you start by hand keep working.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let stoodDown = model.lastStoodDownImporter {
-                    Label("Asked \(stoodDown) to stand down.", systemImage: "checkmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text("Switched off, MacCopy gets the phone right away and Apple's import scanner stays out of the way. Imports you start by hand in Photos keep working.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle("Disable Apple's photo importer entirely", isOn: Binding(
-                    get: { model.photoImportDaemonDisabled == true },
-                    set: { $0 ? model.requestDisablePhotoImporter() : model.setPhotoImportDaemonDisabled(false) }
-                ))
-                Text("Until it's switched back on, Photos and Image Capture can't import from cameras.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let error = model.photoImportError {
-                    Text(error)
-                        .foregroundStyle(.red)
-                }
-            }
-            Section("Importing photos") {
-                Toggle("Include videos", isOn: Binding(
-                    get: { model.importVideos },
-                    set: { model.importVideos = $0 }
-                ))
-            }
-            Section("General") {
+
+            Section("Startup & Info") {
                 Toggle("Open MacCopy when I log in", isOn: Binding(
                     get: { model.loginEnabled },
                     set: { model.setLoginItem($0) }
@@ -911,11 +1326,57 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 480)
+    }
+
+    private var importerTab: some View {
+        Form {
+            Section("Importing photos") {
+                Toggle("Include videos", isOn: Binding(
+                    get: { model.importVideos },
+                    set: { model.importVideos = $0 }
+                ))
+            }
+
+            Section("Plugging in the phone") {
+                Toggle("Let Apple's photo importer claim the phone automatically", isOn: Binding(
+                    get: { model.photoImportClaimsAtPlugIn },
+                    set: { model.setPhotoImportAutoGrab($0) }
+                ))
+                Toggle("Ask Apple's photo importer to stand down when it grabs the phone", isOn: Binding(
+                    get: { model.autoStandDownPhotoImporter },
+                    set: { model.autoStandDownPhotoImporter = $0 }
+                ))
+                Text("Plugging a phone in wakes Apple's import service, which claims it before anything else can open it. With this on, MacCopy politely asks it to stop.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let stoodDown = model.lastStoodDownImporter {
+                    Label("Asked \(stoodDown) to stand down.", systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Disable Apple's photo importer entirely", isOn: Binding(
+                    get: { model.photoImportDaemonDisabled == true },
+                    set: { $0 ? model.requestDisablePhotoImporter() : model.setPhotoImportDaemonDisabled(false) }
+                ))
+                Text("Until it's switched back on, Photos and Image Capture can't import from cameras.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let error = model.photoImportError {
+                    Text(error).foregroundStyle(.red)
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 
 // MARK: - Shared helpers
+
+private extension String {
+    func truncated(to length: Int) -> String {
+        count <= length ? self : prefix(length - 1) + "…"
+    }
+}
 
 extension CollisionPolicy {
     var description: String {
