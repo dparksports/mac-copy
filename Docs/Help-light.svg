@@ -1,53 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460">
+  <defs>
+    <linearGradient id="titanium" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#666B75"/>
+      <stop offset="52%" stop-color="#3E424A"/>
+      <stop offset="100%" stop-color="#22252B"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FCFBF7"/>
+      <stop offset="100%" stop-color="#F2EFE7"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF6750"/>
+      <stop offset="100%" stop-color="#E3432D"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0B0D12" flood-opacity="0.30"/>
+    </filter>
+    <filter id="ribbonShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#0B0D12" flood-opacity="0.22"/>
+    </filter>
+  </defs>
   <style>
-    .h1 { font: 600 27px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif, sans-serif; fill: #1D1D1F; }
-    .h2 { font: 400 15px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif, sans-serif; fill: #6E6E73; }
-    .name { font: 600 17px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif, sans-serif; fill: #1D1D1F; }
-    .sub { font: 400 13.5px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif, sans-serif; fill: #6E6E73; }
-    .card { fill: #F5F5F7; stroke: #D2D2D7; stroke-width: 1; }
-    .tint { fill: #E8F1FF; }
-    .glyph { stroke: #007AFF; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
-    .glyphfill { fill: #007AFF; }
+    .h1 { font: 700 34px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FAF8F3; letter-spacing: -0.5px; }
+    .h2 { font: 400 18px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #D4D7DF; }
+    .name { font: 700 22px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #25282E; }
+    .sub { font: 500 17px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #69665F; }
+    .pill { font: 700 15px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FAF8F3; }
+    .num { font: 700 18px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FFFFFF; }
+    .card { fill: url(#paper); filter: url(#cardShadow); }
+    .ink { stroke: #2B2E34; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .inkfill { fill: #2B2E34; }
+    .coral { stroke: #F04E37; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .coralfill { fill: #F04E37; }
+    .stone { fill: #E6E1D6; }
+    .rule { stroke: #DED9CC; stroke-width: 2; stroke-linecap: round; }
   </style>
+  <rect x="0" y="0" width="960" height="460" rx="28" fill="url(#titanium)"/>
+  <rect x="1" y="1" width="958" height="458" rx="27" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
+  <text class="h1" x="44" y="64">Clear help when USB stalls</text>
+  <text class="h2" x="44" y="96">MacCopy diagnoses the blocker and offers a one-click fix.</text>
+  <rect class="card" x="44" y="128" width="424" height="134" rx="20"/>
+  <path d="M412,128 h40 v52 l-20,-13 l-20,13 z" fill="url(#ribbon)" filter="url(#ribbonShadow)"/>
 
-  <text class="h1" x="40" y="52">When the phone won't connect, MacCopy says why</text>
-  <text class="h2" x="40" y="82">Each hint comes with the steps to take, and opens the matching Settings pane where one helps.</text>
+  <circle class="stone" cx="98" cy="194" r="32"/>
+  <rect class="ink" x="82" y="186" width="32" height="24" rx="4"/><path class="coral" d="M89 186 v-7 a9 9 0 0 1 18 0 v7"/>
+  <text class="name" x="148" y="186">Shares Nothing</text>
+  <text class="sub" x="148" y="218">Unlock phone &amp; tap Allow</text>
+  <rect class="card" x="492" y="128" width="424" height="134" rx="20"/>
+  <path d="M860,128 h40 v52 l-20,-13 l-20,13 z" fill="url(#ribbon)" filter="url(#ribbonShadow)"/>
 
-  <!-- Locked -->
-  <rect class="card" x="40" y="110" width="420" height="170" rx="18"/>
-  <circle class="tint" cx="98" cy="174" r="27"/>
-  <rect class="glyph" x="87" y="172" width="22" height="16" rx="3"/>
-  <path class="glyph" d="M92 172 v-5 a6 6 0 0 1 12 0 v5"/>
-  <text class="name" x="144" y="168">The phone shares nothing</text>
-  <text class="sub" x="144" y="196">Unlock it. If it asks about</text>
-  <text class="sub" x="144" y="218">allowing access, choose Allow.</text>
+  <circle class="stone" cx="546" cy="194" r="32"/>
+  <path class="coral" d="M546 176 v32 m-10 -10 l10 10 10 -10"/>
+  <text class="name" x="596" y="186">Transfer Off</text>
+  <text class="sub" x="596" y="218">Switch USB to File Transfer</text>
+  <rect class="card" x="44" y="286" width="424" height="134" rx="20"/>
+  <path d="M412,286 h40 v52 l-20,-13 l-20,13 z" fill="url(#ribbon)" filter="url(#ribbonShadow)"/>
 
-  <!-- Transfer off -->
-  <rect class="card" x="500" y="110" width="420" height="170" rx="18"/>
-  <circle class="tint" cx="558" cy="174" r="27"/>
-  <rect class="glyph" x="546" y="165" width="14" height="18" rx="3"/>
-  <path class="glyph" d="M563 170 h10 M563 178 h10"/>
-  <text class="name" x="604" y="168">File transfer is switched off</text>
-  <text class="sub" x="604" y="196">Pull down the phone's notifications</text>
-  <text class="sub" x="604" y="218">and choose File transfer.</text>
+  <circle class="stone" cx="98" cy="352" r="32"/>
+  <circle class="ink" cx="98" cy="352" r="16"/><path class="coral" d="M90 344 l16 16 m0 -16 l-16 16"/>
+  <text class="name" x="148" y="344">Another App</text>
+  <text class="sub" x="148" y="376">Quit Photos or Image Capture</text>
+  <rect class="card" x="492" y="286" width="424" height="134" rx="20"/>
+  <path d="M860,286 h40 v52 l-20,-13 l-20,13 z" fill="url(#ribbon)" filter="url(#ribbonShadow)"/>
 
-  <!-- Held -->
-  <rect class="card" x="40" y="306" width="420" height="170" rx="18"/>
-  <circle class="tint" cx="98" cy="394" r="27"/>
-  <rect class="glyph" x="85" y="383" width="17" height="17" rx="3"/>
-  <rect class="glyph" x="94" y="389" width="17" height="17" rx="3"/>
-  <text class="name" x="144" y="388">Another app has it</text>
-  <text class="sub" x="144" y="416">MacCopy names the app holding</text>
-  <text class="sub" x="144" y="438">the phone — quit it and replug.</text>
-
-  <!-- Not answering -->
-  <rect class="card" x="500" y="306" width="420" height="170" rx="18"/>
-  <circle class="tint" cx="558" cy="394" r="27"/>
-  <circle class="glyph" cx="558" cy="394" r="11"/>
-  <path class="glyph" d="M558 394 v-7 M558 394 l5 3"/>
-  <text class="name" x="604" y="388">The phone isn't answering</text>
-  <text class="sub" x="604" y="416">Skip hubs; try another cable</text>
-  <text class="sub" x="604" y="438">or port, then replug.</text>
-
-  <text class="sub" x="40" y="500">maccopy scan says the same from a terminal, before any transfer is attempted.</text>
+  <circle class="stone" cx="546" cy="352" r="32"/>
+  <path class="ink" d="M534 352 h24"/><circle class="coralfill" cx="546" cy="352" r="6"/>
+  <text class="name" x="596" y="344">No Response</text>
+  <text class="sub" x="596" y="376">Skip hubs · Try direct port</text>
 </svg>

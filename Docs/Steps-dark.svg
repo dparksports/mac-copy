@@ -1,63 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="404" viewBox="0 0 960 404">
+  <defs>
+    <linearGradient id="titanium" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#565B65"/>
+      <stop offset="52%" stop-color="#31353D"/>
+      <stop offset="100%" stop-color="#1A1D22"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FCFBF7"/>
+      <stop offset="100%" stop-color="#F2EFE7"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF6750"/>
+      <stop offset="100%" stop-color="#E3432D"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0B0D12" flood-opacity="0.30"/>
+    </filter>
+    <filter id="ribbonShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#0B0D12" flood-opacity="0.22"/>
+    </filter>
+  </defs>
   <style>
-    .h1 { font: 600 27px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #F5F5F7; }
-    .h2 { font: 400 15px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #A1A1A6; }
-    .name { font: 600 17px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #F5F5F7; }
-    .sub { font: 400 13.5px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #A1A1A6; }
-    .num { font: 700 15px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FFFFFF; }
-    .card { fill: #1C1C1E; stroke: #38383A; stroke-width: 1; }
-    .tint { fill: #16283D; }
-    .accent { fill: #0A84FF; }
-    .glyph { stroke: #0A84FF; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
-    .flow { stroke: #0A84FF; stroke-width: 3.5; stroke-linecap: round; fill: none; opacity: 0.55; }
+    .h1 { font: 700 34px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FAF8F3; letter-spacing: -0.5px; }
+    .h2 { font: 400 18px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #D4D7DF; }
+    .name { font: 700 22px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #25282E; }
+    .sub { font: 500 17px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #69665F; }
+    .pill { font: 700 15px -apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FAF8F3; }
+    .num { font: 700 18px -apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #FFFFFF; }
+    .card { fill: url(#paper); filter: url(#cardShadow); }
+    .ink { stroke: #2B2E34; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .inkfill { fill: #2B2E34; }
+    .coral { stroke: #F04E37; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .coralfill { fill: #F04E37; }
+    .stone { fill: #E6E1D6; }
+    .rule { stroke: #DED9CC; stroke-width: 2; stroke-linecap: round; }
   </style>
-
-  <text class="h1" x="40" y="52">Copying from your phone takes three steps</text>
-  <text class="h2" x="40" y="82">Nothing is installed on the phone: it already speaks file transfer over USB. MacCopy speaks it too.</text>
+  <rect x="0" y="0" width="960" height="404" rx="28" fill="url(#titanium)"/>
+  <rect x="1" y="1" width="958" height="402" rx="27" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
+  <text class="h1" x="44" y="64">Copy from Android in 3 steps</text>
+  <text class="h2" x="44" y="96">No phone app. No account. Just plug in and drag.</text>
 
   <!-- Step 1 -->
-  <rect class="card" x="40" y="112" width="280" height="260" rx="18"/>
-  <circle class="accent" cx="78" cy="150" r="16"/>
-  <text class="num" x="78" y="155" text-anchor="middle">1</text>
-  <circle class="tint" cx="180" cy="196" r="36"/>
-  <rect class="glyph" x="152" y="178" width="15" height="32" rx="3.5"/>
-  <path class="glyph" d="M156 183 h7"/>
-  <path class="glyph" d="M167 196 c8 8, 14 14, 23 16"/>
-  <rect class="glyph" x="190" y="210" width="28" height="18" rx="3.5"/>
-  <text class="name" x="180" y="278" text-anchor="middle">Plug the phone in</text>
-  <text class="sub" x="180" y="304" text-anchor="middle">Any USB cable that charges it</text>
-  <text class="sub" x="180" y="326" text-anchor="middle">will do, into any Mac port.</text>
+  <rect class="card" x="44" y="128" width="276" height="236" rx="20"/>
+  <path d="M262,128 h40 v52 l-20,-13 l-20,13 z" fill="url(#ribbon)" filter="url(#ribbonShadow)"/>
+  <text class="num" x="282" y="156" text-anchor="middle">1</text>
+  <circle class="stone" cx="182" cy="204" r="38"/>
+  <rect class="ink" x="152" y="184" width="18" height="36" rx="4"/>
+  <path class="coral" d="M170 202 c12 0, 14 14, 24 14"/>
+  <rect class="ink" x="194" y="206" width="24" height="18" rx="4"/>
+  <text class="name" x="182" y="286" text-anchor="middle">Plug in USB</text>
+  <text class="sub" x="182" y="318" text-anchor="middle">Any charging cable works</text>
 
   <!-- Step 2 -->
-  <rect class="card" x="340" y="112" width="280" height="260" rx="18"/>
-  <circle class="accent" cx="378" cy="150" r="16"/>
-  <text class="num" x="378" y="155" text-anchor="middle">2</text>
-  <circle class="tint" cx="480" cy="196" r="36"/>
-  <rect class="glyph" x="468" y="176" width="24" height="40" rx="4"/>
-  <rect class="glyph" x="460" y="190" width="40" height="14" rx="3"/>
-  <path class="glyph" d="M475 196 v6 m-3.5 -3 l3.5 3.5 3.5 -3.5"/>
-  <text class="name" x="480" y="278" text-anchor="middle">Choose File transfer</text>
-  <text class="sub" x="480" y="304" text-anchor="middle">Unlock the phone, pull down its</text>
-  <text class="sub" x="480" y="326" text-anchor="middle">notifications, tap File transfer.</text>
+  <rect class="card" x="342" y="128" width="276" height="236" rx="20"/>
+  <path d="M560,128 h40 v52 l-20,-13 l-20,13 z" fill="url(#ribbon)" filter="url(#ribbonShadow)"/>
+  <text class="num" x="580" y="156" text-anchor="middle">2</text>
+  <circle class="stone" cx="480" cy="204" r="38"/>
+  <rect class="ink" x="466" y="178" width="28" height="48" rx="5"/>
+  <rect class="coralfill" x="456" y="194" width="48" height="18" rx="5"/>
+  <path d="M475 203 h10 m-3 -4 l4 4 -4 4" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text class="name" x="480" y="286" text-anchor="middle">Tap File Transfer</text>
+  <text class="sub" x="480" y="318" text-anchor="middle">In phone notifications</text>
 
   <!-- Step 3 -->
-  <rect class="card" x="640" y="112" width="280" height="260" rx="18"/>
-  <circle class="accent" cx="678" cy="150" r="16"/>
-  <text class="num" x="678" y="155" text-anchor="middle">3</text>
-  <circle class="tint" cx="780" cy="196" r="36"/>
-  <rect class="glyph" x="760" y="178" width="40" height="26" rx="4"/>
-  <path class="glyph" d="M764 200 l8 -7 6 5 7 -8"/>
-  <path class="glyph" d="M780 210 v10 m-4.5 -4 l4.5 4.5 4.5 -4.5"/>
-  <path class="glyph" d="M768 226 h24"/>
-  <text class="name" x="780" y="278" text-anchor="middle">Copy with MacCopy</text>
-  <text class="sub" x="780" y="304" text-anchor="middle">Select, drag into Finder, or click</text>
-  <text class="sub" x="780" y="326" text-anchor="middle">Save. Photos come across intact.</text>
-
-  <!-- Flow arrows between the steps -->
-  <path class="flow" d="M326 240 h8 m-4 -4 l5 4 -5 4" transform="translate(-2 0)"/>
-  <path class="flow" d="M336 240 h8 m-4 -4 l5 4 -5 4" transform="translate(2 0)"/>
-  <path class="flow" d="M626 240 h8 m-4 -4 l5 4 -5 4" transform="translate(-2 0)"/>
-  <path class="flow" d="M636 240 h8 m-4 -4 l5 4 -5 4" transform="translate(2 0)"/>
-
-  <text class="sub" x="40" y="408">The phone stays the phone: no account, no cable software, nothing added to it.</text>
+  <rect class="card" x="640" y="128" width="276" height="236" rx="20"/>
+  <path d="M858,128 h40 v52 l-20,-13 l-20,13 z" fill="url(#ribbon)" filter="url(#ribbonShadow)"/>
+  <text class="num" x="878" y="156" text-anchor="middle">3</text>
+  <circle class="stone" cx="778" cy="204" r="38"/>
+  <rect class="ink" x="752" y="186" width="32" height="26" rx="4"/>
+  <path class="coral" d="M786 200 h18 m-6 -7 l7 7 -7 7"/>
+  <rect class="ink" x="768" y="198" width="32" height="24" rx="4" fill="#FAF8F3"/>
+  <text class="name" x="778" y="286" text-anchor="middle">Drag to Finder</text>
+  <text class="sub" x="778" y="318" text-anchor="middle">Photos keep their dates</text>
 </svg>
