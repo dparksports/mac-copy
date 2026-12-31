@@ -1,9 +1,8 @@
-// Draws MacCopy's app icon and packs it as an .icns.
+// Draws MacCopy's app icon (Mint Helper) and packs it as an .icns.
 //
-// On Apple's macOS icon grid — an 824×824 rounded square centred on a 1024 canvas — a phone and
-// a laptop carry the same warm picture, mid-copy, with two bold arrows between them on an
-// azure-to-indigo gradient. Devices and arrows are gradient-filled with soft drop shadows, so
-// the picture keeps its depth down to the smallest size.
+// On Apple's macOS icon grid — an 824×824 rounded square centred on a 1024 canvas — a
+// friendly cream-and-mint personal helper robot with twin coral-tipped antennae and happy
+// curved LED eyes carries two stacked sunset photos on a teal-to-cobalt gradient.
 //
 // Usage: swift Scripts/make-icon.swift [ICONSET-DIRECTORY]
 //
@@ -28,6 +27,7 @@ let corner: CGFloat = 185
 func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
     CGColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
 }
+
 func rgba(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat) -> CGColor {
     CGColor(red: red / 255, green: green / 255, blue: blue / 255, alpha: alpha)
 }
@@ -40,6 +40,15 @@ func fill(_ ctx: CGContext, _ path: CGPath, _ color: CGColor) {
     ctx.setFillColor(color)
     ctx.addPath(path)
     ctx.fillPath()
+}
+
+func stroke(_ ctx: CGContext, _ path: CGPath, _ color: CGColor, width: CGFloat) {
+    ctx.setStrokeColor(color)
+    ctx.setLineWidth(width)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    ctx.addPath(path)
+    ctx.strokePath()
 }
 
 func gradientFill(_ ctx: CGContext, _ path: CGPath, _ colors: [CGColor], _ start: CGPoint, _ end: CGPoint) {
@@ -62,75 +71,113 @@ func shadowedGradient(_ ctx: CGContext, _ path: CGPath, _ colors: [CGColor], _ s
     gradientFill(ctx, path, colors, start, end)
 }
 
-/// A thin light edge, as if light catches the rim of the device.
-func rim(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat) {
-    ctx.setLineWidth(3)
-    ctx.setStrokeColor(color(0xFFFFFF, 0.3))
+/// A thin light edge, as if light catches the rim of the robot.
+func rim(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat, width: CGFloat = 4, alpha: CGFloat = 0.6) {
+    ctx.setLineWidth(width)
+    ctx.setStrokeColor(color(0xFFFFFF, alpha))
     ctx.addPath(rounded(rect, radius))
     ctx.strokePath()
 }
 
-// The warm "photo" both screens show: the same picture, mid-copy.
-func photoScreen(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat) {
-    gradientFill(ctx, rounded(rect, radius), [color(0xFFC24D), color(0xFF7E68), color(0xD24FB8)],
-                 CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.minY))
-    // A small soft sun, upper-centre, and a horizon band: reads as a picture, not a swatch.
-    fill(ctx, CGPath(ellipseIn: CGRect(x: rect.midX - rect.width * 0.11, y: rect.maxY - rect.height * 0.44, width: rect.width * 0.22, height: rect.width * 0.22), transform: nil), color(0xFFFFFF, 0.45))
-    gradientFill(ctx, rounded(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 0.34), 0), [color(0x7A2B86, 0), color(0x46145C, 0.55)],
-                 CGPoint(x: rect.midX, y: rect.maxY - rect.height * 0.5), CGPoint(x: rect.midX, y: rect.minY))
+func drawArc(_ ctx: CGContext, center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, width: CGFloat, color: CGColor) {
+    let path = CGMutablePath()
+    path.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
+    stroke(ctx, path, color, width: width)
 }
 
-/// One arrow: a chunky rounded shaft plus a triangular head, both centred on `y`.
-func arrow(_ ctx: CGContext, shaft: CGRect, headTip: CGFloat, headBase: CGFloat, y: CGFloat, headHalf: CGFloat, colors: [CGColor]) {
-    shadowedGradient(ctx, rounded(shaft, shaft.height / 2), colors,
-                     CGPoint(x: shaft.midX, y: shaft.maxY), CGPoint(x: shaft.midX, y: shaft.minY), dy: -8, blur: 14, alpha: 0.3)
-    let head = CGMutablePath()
-    head.move(to: CGPoint(x: headBase, y: y - headHalf))
-    head.addLine(to: CGPoint(x: headTip, y: y))
-    head.addLine(to: CGPoint(x: headBase, y: y + headHalf))
-    head.closeSubpath()
-    shadowedGradient(ctx, head, colors, CGPoint(x: (headBase + headTip) / 2, y: y - headHalf), CGPoint(x: (headBase + headTip) / 2, y: y + headHalf), dy: -8, blur: 14, alpha: 0.3)
+/// A framed sunset photo card carried by the robot.
+func drawPhotoCard(_ ctx: CGContext, rect: CGRect, radius: CGFloat, angle: CGFloat) {
+    ctx.saveGState()
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    ctx.translateBy(x: center.x, y: center.y)
+    ctx.rotate(by: angle)
+    ctx.translateBy(x: -center.x, y: -center.y)
+
+    let frame = rect.insetBy(dx: -12, dy: -12)
+    shadowedGradient(ctx, rounded(frame, radius + 8), [color(0xFFFFFF), color(0xEEF4FF)],
+                     CGPoint(x: frame.midX, y: frame.maxY), CGPoint(x: frame.midX, y: frame.minY),
+                     dy: -12, blur: 24, alpha: 0.35)
+
+    gradientFill(ctx, rounded(rect, radius),
+                 [color(0xFFD25A), color(0xFF7B6B), color(0xC947B0)],
+                 CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.minY))
+
+    let sunSize = rect.width * 0.20
+    fill(ctx, CGPath(ellipseIn: CGRect(x: rect.midX - sunSize / 2 + rect.width * 0.1, y: rect.maxY - rect.height * 0.44, width: sunSize, height: sunSize), transform: nil), color(0xFFF6D6, 0.75))
+
+    let mtn = CGMutablePath()
+    mtn.move(to: CGPoint(x: rect.minX, y: rect.minY))
+    mtn.addLine(to: CGPoint(x: rect.minX + rect.width * 0.35, y: rect.minY + rect.height * 0.42))
+    mtn.addLine(to: CGPoint(x: rect.minX + rect.width * 0.62, y: rect.minY + rect.height * 0.18))
+    mtn.addLine(to: CGPoint(x: rect.minX + rect.width * 0.80, y: rect.minY + rect.height * 0.34))
+    mtn.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+    mtn.closeSubpath()
+    ctx.saveGState()
+    ctx.addPath(rounded(rect, radius))
+    ctx.clip()
+    fill(ctx, mtn, color(0x46155E, 0.55))
+    ctx.restoreGState()
+
+    ctx.restoreGState()
 }
 
 func draw(in ctx: CGContext) {
-    // The rounded square: diagonal azure-to-indigo.
+    // The rounded square: diagonal mint-teal to deep-teal.
     gradientFill(ctx, rounded(shape, corner),
-                 [color(0x7FB7FF), color(0x2E6FE0), color(0x0A3AA6)],
+                 [color(0x6EE7D8), color(0x1FA8A0), color(0x0D5C6E)],
                  CGPoint(x: shape.minX, y: shape.maxY), CGPoint(x: shape.maxX, y: shape.minY))
 
-    // A glow behind the devices, and a gentle darkening toward the bottom.
+    // A soft glow behind the robot, and a gentle darkening toward the bottom.
     ctx.saveGState()
     ctx.addPath(rounded(shape, corner)); ctx.clip()
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    let glow = CGGradient(colorsSpace: space, colors: [color(0xBFDCFF, 0.4), color(0xBFDCFF, 0)] as CFArray, locations: [0, 1])!
-    ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 470, y: 620), startRadius: 0, endCenter: CGPoint(x: 470, y: 620), endRadius: 430, options: [])
+    let glow = CGGradient(colorsSpace: space, colors: [color(0xD6FFF8, 0.45), color(0xFFFFFF, 0)] as CFArray, locations: [0, 1])!
+    ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 512, y: 630), startRadius: 0, endCenter: CGPoint(x: 512, y: 630), endRadius: 430, options: [])
     let dim = CGGradient(colorsSpace: space, colors: [rgba(6, 20, 64, 0), rgba(6, 20, 64, 0.25)] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(dim, start: CGPoint(x: 512, y: 520), end: CGPoint(x: 512, y: shape.minY), options: [])
+    ctx.drawLinearGradient(dim, start: CGPoint(x: 512, y: 500), end: CGPoint(x: 512, y: shape.minY), options: [])
     ctx.restoreGState()
 
-    // The phone, left: charcoal body with a light rim and a photo screen.
-    shadowedGradient(ctx, rounded(CGRect(x: 182, y: 296, width: 172, height: 448), 40),
-                     [color(0x4A5060), color(0x1A1D26)],
-                     CGPoint(x: 268, y: 744), CGPoint(x: 268, y: 296), dy: -26, blur: 46, alpha: 0.4)
-    rim(ctx, CGRect(x: 183.5, y: 297.5, width: 169, height: 445), 39)
-    photoScreen(ctx, CGRect(x: 200, y: 316, width: 136, height: 380), 26)
-    fill(ctx, rounded(CGRect(x: 234, y: 300, width: 68, height: 9), 4.5), color(0xFFFFFF, 0.85))
+    // Twin coral-tipped antennae.
+    for (x, rot) in [(414.0, 0.22), (610.0, -0.22)] {
+        ctx.saveGState()
+        ctx.translateBy(x: x, y: 744)
+        ctx.rotate(by: rot)
+        let stalk = rounded(CGRect(x: -11, y: 0, width: 22, height: 58), 11)
+        shadowedGradient(ctx, stalk, [color(0xFFF6EA), color(0xD4CFC4)], CGPoint(x: 0, y: 58), CGPoint(x: 0, y: 0), dy: -6, blur: 12, alpha: 0.2)
+        let tip = CGPath(ellipseIn: CGRect(x: -22, y: 42, width: 44, height: 44), transform: nil)
+        shadowedGradient(ctx, tip, [color(0xFF9F7A), color(0xFF5F6D)], CGPoint(x: 0, y: 86), CGPoint(x: 0, y: 42), dy: -6, blur: 14, alpha: 0.3)
+        ctx.restoreGState()
+    }
 
-    // The laptop, right: lid with photo screen, deck below.
-    shadowedGradient(ctx, rounded(CGRect(x: 470, y: 330, width: 366, height: 296), 26),
-                     [color(0x4A5060), color(0x1A1D26)],
-                     CGPoint(x: 653, y: 626), CGPoint(x: 653, y: 330), dy: -26, blur: 46, alpha: 0.4)
-    rim(ctx, CGRect(x: 471.5, y: 331.5, width: 363, height: 293), 25)
-    photoScreen(ctx, CGRect(x: 492, y: 350, width: 322, height: 242), 14)
-    shadowedGradient(ctx, rounded(CGRect(x: 440, y: 296, width: 426, height: 40), 18),
-                     [color(0x565C6E), color(0x2A2E3A)],
-                     CGPoint(x: 653, y: 336), CGPoint(x: 653, y: 296), dy: -16, blur: 30, alpha: 0.35)
-    fill(ctx, rounded(CGRect(x: 588, y: 318, width: 130, height: 9), 4.5), color(0xFFFFFF, 0.25))
+    // Mint ear pods.
+    for x in [238.0, 734.0] {
+        let ear = rounded(CGRect(x: x, y: 486, width: 52, height: 122), 26)
+        shadowedGradient(ctx, ear, [color(0x78F2DD), color(0x28B8A5)], CGPoint(x: x + 26, y: 608), CGPoint(x: x + 26, y: 486), dy: -10, blur: 18, alpha: 0.3)
+    }
 
-    // Two bold, mirrored arrows in the gap, light from above; tips just reach the devices.
-    let arrowColors = [color(0xFFFFFF), color(0xB9D9FF)]
-    arrow(ctx, shaft: CGRect(x: 366, y: 540, width: 76, height: 40), headTip: 476, headBase: 436, y: 560, headHalf: 32, colors: arrowColors)
-    arrow(ctx, shaft: CGRect(x: 380, y: 446, width: 76, height: 40), headTip: 346, headBase: 386, y: 466, headHalf: 32, colors: arrowColors)
+    // Chubby body.
+    let body = rounded(CGRect(x: 334, y: 196, width: 356, height: 224), 112)
+    shadowedGradient(ctx, body, [color(0xFFFDF8), color(0xDDD6C8)], CGPoint(x: 512, y: 420), CGPoint(x: 512, y: 196), dy: -20, blur: 36, alpha: 0.35)
+
+    // Rounded cream head.
+    let headRect = CGRect(x: 270, y: 386, width: 484, height: 368)
+    shadowedGradient(ctx, rounded(headRect, 166), [color(0xFFFDF9), color(0xE4DDD0)], CGPoint(x: 512, y: 754), CGPoint(x: 512, y: 386), dy: -24, blur: 40, alpha: 0.38)
+    rim(ctx, headRect.insetBy(dx: 2, dy: 2), 164)
+
+    // Dark glass visor.
+    let visorRect = CGRect(x: 320, y: 446, width: 384, height: 236)
+    gradientFill(ctx, rounded(visorRect, 108), [color(0x273542), color(0x131D26)], CGPoint(x: 512, y: 682), CGPoint(x: 512, y: 446))
+
+    // Happy curved LED eyes (^ ^), coral blush, and smile.
+    drawArc(ctx, center: CGPoint(x: 426, y: 548), radius: 36, startAngle: 0.2, endAngle: .pi - 0.2, width: 16, color: color(0x7CFFE6))
+    drawArc(ctx, center: CGPoint(x: 598, y: 548), radius: 36, startAngle: 0.2, endAngle: .pi - 0.2, width: 16, color: color(0x7CFFE6))
+    fill(ctx, CGPath(ellipseIn: CGRect(x: 356, y: 498, width: 48, height: 26), transform: nil), color(0xFF8C82, 0.55))
+    fill(ctx, CGPath(ellipseIn: CGRect(x: 620, y: 498, width: 48, height: 26), transform: nil), color(0xFF8C82, 0.55))
+    drawArc(ctx, center: CGPoint(x: 512, y: 520), radius: 30, startAngle: .pi + 0.35, endAngle: -0.35, width: 13, color: color(0x7CFFE6))
+
+    // Two stacked sunset photo cards carried in front.
+    drawPhotoCard(ctx, rect: CGRect(x: 382, y: 206, width: 158, height: 126), radius: 16, angle: 0.12)
+    drawPhotoCard(ctx, rect: CGRect(x: 484, y: 214, width: 158, height: 126), radius: 16, angle: -0.08)
 }
 
 func render(size: Int, name: String) {
