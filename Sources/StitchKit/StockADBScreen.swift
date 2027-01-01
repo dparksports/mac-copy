@@ -138,44 +138,107 @@ public struct StockADBScreen: ScrollingScreen {
 
     // MARK: Opening
 
-    /// The usual places an adb command lives on a Mac: Homebrew, the shell's PATH, and
-    /// Android Studio's SDK. The first one that's there wins; nil when there is none.
-    public static func findADB() -> String? {
+    /// The places an adb command might live on a Mac, in the order they're tried: Homebrew,
+    /// the shell's PATH, and Android Studio's SDK. A PATH entry is joined with the command's
+    /// name — the directories on PATH are not themselves adb, and macOS reports any
+    /// traversable directory as "executable", so a bare entry would be mistaken for one.
+    public static func findADBCandidates() -> [String] {
         var candidates = ["/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        candidates += path.split(separator: ":").map(String.init)
+        candidates += pathCandidates(path)
         candidates += [NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb"]
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+        return candidates
+    }
+
+    /// Each entry of a PATH, as where adb would sit in it.
+    static func pathCandidates(_ path: String) -> [String] {
+        path.split(separator: ":").map { $0 + "/adb" }
+    }
+
+    /// Whether the path holds a program that could be adb: a file, not a folder — again,
+    /// macOS calls a folder executable — and one this user may run.
+    static func isUsableADBFile(atPath candidate: String, fileManager: FileManager = .default) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: candidate, isDirectory: &isDirectory), !isDirectory.boolValue else { return false }
+        return fileManager.isExecutableFile(atPath: candidate)
     }
 
     /// Opens the phone's screen through the adb command: finds the command, checks in with
     /// it, and picks the phone it will talk to. Anything in the way is explained by
-    /// throwing, in the same words the built-in stack uses.
+    /// throwing, in the same words the built-in stack uses. `candidates` says where to look
+    /// instead of the usual places, which is what tests hand in.
     public static func open(
         path: String?,
         runner: (any ADBCommandRunning)? = nil,
         log: DiagnosticsLog = .shared,
-        progress: (@Sendable (ADBSession.Stage) -> Void)? = nil
+        progress: (@Sendable (ADBSession.Stage) -> Void)? = nil,
+        candidates: [String]? = nil
     ) async throws -> StockADBOpenedScreen {
         let runner = runner ?? ProcessADBRunner()
-        let executable: String
         if let path {
-            guard FileManager.default.isExecutableFile(atPath: path) else {
-                throw ScreenAccessError(headline: "There's no adb command at \(path).", advice: nil)
+            guard isUsableADBFile(atPath: path) else {
+                var isDirectory: ObjCBool = false
+                let isFolder = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+                throw ScreenAccessError(
+                    headline: isFolder
+                        ? "There's no adb command at \(path): that's a folder. Point at the adb file inside it."
+                        : "There's no adb command at \(path).",
+                    advice: nil
+                )
             }
-            executable = path
-        } else if let found = findADB() {
-            executable = found
-        } else {
+            let version = try await runner.run(path, ["version"], timeout: 10)
+            guard version.succeeded else {
+                throw ADBError.transport("The adb command at \(path) couldn't be run.")
+            }
+            return try await opened(at: path, version: version, runner: runner, log: log, progress: progress)
+        }
+        // No path was given, so the usual places are tried in order, and a place that has
+        // something adb-like is checked in with before it's trusted: the first one that
+        // actually answers to `adb version` wins. Once one answers, whatever it then says
+        // about the phone is said on unchanged — it's adb, and the phone is the problem.
+        var seenButUnrunnable: String?
+        for candidate in candidates ?? findADBCandidates() where isUsableADBFile(atPath: candidate) {
+            let version: ADBCommandOutput
+            do {
+                version = try await runner.run(candidate, ["version"], timeout: 10)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch ADBError.cancelled {
+                throw ADBError.cancelled
+            } catch {
+                seenButUnrunnable = candidate
+                log.debug("adb", "\(candidate) couldn't be run (\(error.localizedDescription)); trying the next place")
+                continue
+            }
+            guard version.succeeded else {
+                seenButUnrunnable = candidate
+                log.debug("adb", "\(candidate) didn't answer as an adb command; trying the next place")
+                continue
+            }
+            return try await opened(at: candidate, version: version, runner: runner, log: log, progress: progress)
+        }
+        if let found = seenButUnrunnable {
             throw ScreenAccessError(
-                headline: "MacCopy couldn't find the adb command. It comes with Android's platform-tools: brew install --cask android-platform-tools.",
+                headline: "There's an adb command at \(found), but macOS refused to run it. If it was downloaded, clear the quarantine in Terminal: `xattr -d com.apple.quarantine \(found)`. Or install it fresh with: brew install --cask android-platform-tools.",
                 advice: nil
             )
         }
-        let version = try await runner.run(executable, ["version"], timeout: 10)
-        guard version.succeeded else {
-            throw ADBError.transport("The adb command at \(executable) couldn't be run.")
-        }
+        throw ScreenAccessError(
+            headline: "MacCopy couldn't find the adb command. It comes with Android's platform-tools: brew install --cask android-platform-tools.",
+            advice: nil
+        )
+    }
+
+    /// The command at `executable` has answered to `adb version`: find the phone it will
+    /// talk to and open the screen. Everything thrown from here is about the phone, not
+    /// about finding the command.
+    private static func opened(
+        at executable: String,
+        version: ADBCommandOutput,
+        runner: any ADBCommandRunning,
+        log: DiagnosticsLog,
+        progress: (@Sendable (ADBSession.Stage) -> Void)?
+    ) async throws -> StockADBOpenedScreen {
         let versionLine = String(data: version.stdout, encoding: .utf8)?
             .split(separator: "\n").first.map(String.init) ?? "Android Debug Bridge"
         log.info("adb", "Reading the phone's screen with the adb command at \(executable) (\(versionLine))")

@@ -105,6 +105,96 @@ import ADBKit
             try StockADBScreen.check(ADBCommandOutput(stdout: Data(), stderr: "", status: nil), of: "screencap")
         }
     }
+
+    // MARK: Discovery
+
+    @Test func aPathEntryIsNotItselfTheAdbCommand() {
+        // The directories on PATH are joined with the command's name. Taken as-is, any
+        // traversable directory passes macOS's "is executable" check, and running one is
+        // "Permission denied" — which is exactly what a Mac without adb used to see.
+        #expect(StockADBScreen.pathCandidates("/usr/bin:/bin:/opt/homebrew/bin") == ["/usr/bin/adb", "/bin/adb", "/opt/homebrew/bin/adb"])
+        // Empty entries, as from a doubled colon, name nothing.
+        #expect(StockADBScreen.pathCandidates(":/bin::") == ["/bin/adb"])
+        #expect(StockADBScreen.pathCandidates("") == [])
+    }
+
+    @Test func aFolderIsNotAnAdbCommand() throws {
+        let folder = try temporaryDirectory()
+        // The path the settings field is most likely to be filled with by accident: the
+        // platform-tools folder, not the adb file inside it.
+        #expect(!StockADBScreen.isUsableADBFile(atPath: folder.path))
+        let program = folder.appendingPathComponent("adb")
+        try Data("#!/bin/sh\n".utf8).write(to: program)
+        #expect(!StockADBScreen.isUsableADBFile(atPath: program.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        #expect(StockADBScreen.isUsableADBFile(atPath: program.path))
+        #expect(!StockADBScreen.isUsableADBFile(atPath: folder.appendingPathComponent("nope").path))
+    }
+
+    @Test func aPathGivenAsAFolderIsSaidSoPlainly() async {
+        let folder = try? temporaryDirectory()
+        guard let folder else { Issue.record("no temporary folder"); return }
+        do {
+            _ = try await StockADBScreen.open(path: folder.path, runner: connectedRunner(), log: log)
+            Issue.record("expected a refusal")
+        } catch let refused as ScreenAccessError {
+            #expect(refused.headline.contains("that's a folder"))
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+    }
+
+    @Test func candidatesAreTriedUntilOneAnswersAsAdb() async throws {
+        let runner = connectedRunner()
+        // Only the good candidate answers to `adb version`; the rest are files in the way,
+        // which the runner answers with its default refusal. The generic devices answer
+        // then carries the good candidate the rest of the way to an open screen.
+        let good = pretendADB
+        runner.answer(executable: good, "version", with: ADBCommandOutput(
+            stdout: Data("Android Debug Bridge version 35.0.0\n".utf8), stderr: "", status: 0
+        ))
+        let opened = try await StockADBScreen.open(
+            path: nil,
+            runner: runner,
+            log: log,
+            candidates: ["/no/such/adb", "/a/folder/adb", good]
+        )
+        _ = opened
+        // Only the good one was ever run — the missing paths and folders are skipped before
+        // anything is asked of them — and the good one twice: its version, then its phones.
+        #expect(!runner.executablesRun.isEmpty && runner.executablesRun.allSatisfy { $0 == good })
+    }
+
+    @Test func nothingUsableIsSaidAsNothingFound() async {
+        do {
+            _ = try await StockADBScreen.open(path: nil, runner: ScriptedADB(), log: log, candidates: ["/no/such/adb"])
+            Issue.record("expected a refusal")
+        } catch let refused as ScreenAccessError {
+            #expect(refused.headline.contains("couldn't find the adb command"))
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+    }
+
+    @Test func aBlockedAdbCommandIsSaidApartFromAMissingOne() async {
+        // A file sits in the first place, but macOS won't run it: the runner's default
+        // refusal stands in for the system's "Permission denied".
+        do {
+            _ = try await StockADBScreen.open(path: nil, runner: ScriptedADB(), log: log, candidates: [pretendADB])
+            Issue.record("expected a refusal")
+        } catch let refused as ScreenAccessError {
+            #expect(refused.headline.contains("macOS refused to run it"))
+            #expect(refused.headline.contains("xattr"))
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("StockADBScreenTests-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
 }
 
 /// The one stage the opening heard, kept for the test to look at afterwards.
@@ -112,16 +202,26 @@ private final class StageHeard: @unchecked Sendable {
     var stage: ADBSession.Stage?
 }
 
-/// An adb command that answers from a script: what to say for each command, and a record of
-/// everything it was asked.
+/// An adb command that answers from a script: what to say for each command — for one
+/// executable in particular or for any — and a record of everything it was asked.
 final class ScriptedADB: ADBCommandRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var scripted: [String: ADBCommandOutput] = [:]
     private var asked: [[String]] = []
+    private var askedOf: [String] = []
 
+    /// Says what to answer for `command`, from any executable.
     func answer(_ command: String, with output: ADBCommandOutput) {
         lock.lock()
         scripted[command] = output
+        lock.unlock()
+    }
+
+    /// Says what to answer for `command` from `executable` alone, overriding the general
+    /// answer: how discovery tells a real adb from another file in the way.
+    func answer(executable: String, _ command: String, with output: ADBCommandOutput) {
+        lock.lock()
+        scripted["\(executable)|\(command)"] = output
         lock.unlock()
     }
 
@@ -131,15 +231,24 @@ final class ScriptedADB: ADBCommandRunning, @unchecked Sendable {
         return asked
     }
 
-    func run(_ executable: String, _ arguments: [String], timeout: TimeInterval) async throws -> ADBCommandOutput {
-        answer(for: arguments)
+    /// The executables that were run, in order.
+    var executablesRun: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return askedOf
     }
 
-    private func answer(for arguments: [String]) -> ADBCommandOutput {
+    func run(_ executable: String, _ arguments: [String], timeout: TimeInterval) async throws -> ADBCommandOutput {
+        answer(from: executable, for: arguments)
+    }
+
+    private func answer(from executable: String, for arguments: [String]) -> ADBCommandOutput {
         lock.lock()
         defer { lock.unlock() }
         asked.append(arguments)
-        let output = scripted[arguments.joined(separator: " ")]
+        askedOf.append(executable)
+        let command = arguments.joined(separator: " ")
+        let output = scripted["\(executable)|\(command)"] ?? scripted[command]
         return output ?? ADBCommandOutput(stdout: Data(), stderr: "error: closed", status: 1)
     }
 }
