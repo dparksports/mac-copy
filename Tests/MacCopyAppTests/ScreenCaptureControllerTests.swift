@@ -45,7 +45,7 @@ import StitchKit
         #expect(controller.sizeDescription == "240 × 520")
         #expect(controller.preview != nil)
         #expect(controller.savedTo.isEmpty)
-        #expect(controller.via == .builtIn)
+        #expect(controller.via == .builtIn(remembered: true))
     }
 
     @Test func aScrollingCaptureRunsBackToTheStartAndStopsByItself() async {

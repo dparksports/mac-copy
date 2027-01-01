@@ -26,8 +26,10 @@ public enum ScreenBackend: String, CaseIterable, Sendable {
 
 /// What a phone's screen was opened through, so a capture can say so in its own corner.
 public enum OpenedVia: Sendable, Equatable {
-    /// MacCopy's own stack over the cable.
-    case builtIn
+    /// MacCopy's own stack over the cable. `remembered` is false when the phone had to be
+    /// shown its Allow box first — it didn't remember this Mac on its own — which is worth
+    /// saying when something else comes up on its screen mid-capture.
+    case builtIn(remembered: Bool)
     /// The adb command; `fellBack` says this was MacCopy's own doing, after the phone kept
     /// asking to be allowed, rather than a choice someone made in settings.
     case adb(fellBack: Bool)
@@ -103,9 +105,9 @@ public final class DefaultsScreenFallbackMemory: ScreenFallbackMemory, @unchecke
 /// Chooses which stack to open the phone's screen through, and remembers what went wrong
 /// last time. One per app or command-line run.
 public actor ScreenSource {
-    /// How many times in a row a phone may ask to be allowed, without ever remembering the
-    /// answer, before the adb command takes over. Two is enough to say it isn't a person
-    /// walking away from one box.
+    /// How many times in a row a phone may have its Allow box shown — answered or never
+    /// answered — before the adb command takes over. Two is enough to say the phone isn't
+    /// remembering the answer it was given.
     private static let asksBeforeFallingBack = 2
     /// What the log says when the adb command takes over.
     static let fallbackNotice = "This phone keeps asking to be allowed, even with \"Always allow\" ticked; the adb command will read its screen until Settings says otherwise"
@@ -118,8 +120,8 @@ public actor ScreenSource {
     /// The two ways of opening, in case a test would rather answer for the phone.
     private let builtin: @Sendable (_ progress: @escaping ADBSession.Progress, _ log: DiagnosticsLog) async throws -> any OpenedScreen
     private let adb: @Sendable (_ path: String?, _ progress: @escaping ADBSession.Progress, _ log: DiagnosticsLog) async throws -> any OpenedScreen
-    /// How many times in a row the built-in stack has been asked to be allowed. A capture
-    /// that works puts it back to nothing.
+    /// How many times in a row the phone has had to be shown its Allow box, answered or not.
+    /// A phone that remembers by itself puts it back to nothing.
     private var asksInARow = 0
 
     public init(
@@ -152,7 +154,9 @@ public actor ScreenSource {
             return (try await adb(await adbPath(), progress, log), .adb(fellBack: false))
         case .builtIn:
             log.info("screen", "Opening the phone's screen with MacCopy's own stack")
-            return (try await builtin(progress, log), .builtIn)
+            let asked = AllowBoxNoted()
+            let opened = try await builtin(watchingAsks(asked, forwarding: progress), log)
+            return (opened, .builtIn(remembered: !asked.isSet))
         case .automatic:
             if memory.engaged {
                 log.info("screen", "Opening the phone's screen with the adb command, as this phone made necessary last time")
@@ -163,23 +167,26 @@ public actor ScreenSource {
                     // try MacCopy's own stack rather than fail for want of a program.
                     log.warning("screen", "The adb command couldn't be used (\(missing.headline)); trying MacCopy's own stack")
                     memory.clear()
-                    return (try await builtin(progress, log), .builtIn)
+                    return try await openScreenWithoutEngagingFallback(progress: progress)
                 }
             }
             log.info("screen", "Opening the phone's screen with MacCopy's own stack")
+            let asked = AllowBoxNoted()
             do {
-                let opened = try await builtin(progress, log)
-                asksInARow = 0
-                return (opened, .builtIn)
-            } catch ADBError.authorizationPending {
-                // The phone showed its Allow box and never said yes: a person who didn't
-                // answer, or a phone that forgets "Always allow" every time. The second time
-                // in a row, the adb command is remembered as the way to read this phone.
-                asksInARow += 1
-                if asksInARow >= Self.asksBeforeFallingBack {
-                    memory.engage()
-                    log.warning("screen", Self.fallbackNotice)
+                let opened = try await builtin(watchingAsks(asked, forwarding: progress), log)
+                // A capture can work and still have needed the Allow box: the person tapped
+                // Allow, and the phone went right back to forgetting. That counts every bit
+                // as much as a box nobody answered.
+                if asked.isSet {
+                    thePhoneAskedAgain()
+                } else {
+                    asksInARow = 0
                 }
+                return (opened, .builtIn(remembered: !asked.isSet))
+            } catch ADBError.authorizationPending {
+                // The phone showed its Allow box and never said yes in time: a person who
+                // walked away, or a phone that forgets "Always allow" every time.
+                thePhoneAskedAgain()
                 throw ADBError.authorizationPending
             }
         }
@@ -187,4 +194,52 @@ public actor ScreenSource {
 
     /// The fallback state, for whoever wants to show it or change it.
     public var fallbackMemory: any ScreenFallbackMemory { memory }
+
+    // MARK: Internals
+
+    /// The same opening as `openScreen`'s built-in path, for a caller that has just cleared
+    /// the fallback and wants the one capture without the counting starting again.
+    private func openScreenWithoutEngagingFallback(progress: @escaping ADBSession.Progress) async throws -> (opened: any OpenedScreen, via: OpenedVia) {
+        let asked = AllowBoxNoted()
+        let opened = try await builtin(watchingAsks(asked, forwarding: progress), log)
+        return (opened, .builtIn(remembered: !asked.isSet))
+    }
+
+    /// One more sign that this phone keeps forgetting the Allow it was given. Two in a row,
+    /// and the adb command is remembered as the way to read it.
+    private func thePhoneAskedAgain() {
+        asksInARow += 1
+        if asksInARow >= Self.asksBeforeFallingBack, !memory.engaged {
+            memory.engage()
+            log.warning("screen", Self.fallbackNotice)
+        }
+    }
+
+    /// Watches a connection for the one sign that matters here — the phone letting this Mac
+    /// in only after its Allow box was answered — while passing every stage on unchanged.
+    private func watchingAsks(_ asked: AllowBoxNoted, forwarding progress: @escaping ADBSession.Progress) -> ADBSession.Progress {
+        { stage in
+            if stage == .allowedAfterAsking { asked.set() }
+            progress(stage)
+        }
+    }
+}
+
+/// Whether the phone had to be shown its Allow box, noted from whatever thread the handshake
+/// runs on and read once the connection is through.
+private final class AllowBoxNoted: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
 }

@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+
 @testable import ADBKit
+import StitchKit
 @testable import maccopy_cli
 
 /// What the screenshot commands call their files, and how they say what went wrong.
@@ -96,6 +98,20 @@ import Testing
         // Without it, neither is set: MacCopy's own stack goes first, and the adb command is
         // its own fallback.
         #expect(arguments([]).option("adb") == nil && !arguments([]).flag("adb"))
+    }
+
+    @Test func theAdbHintIsSaidWhenTheAllowBoxProbablyCameUpAgain() {
+        // Something came up, and this connection had needed the Allow box: quite probably
+        // the box again, and that's worth saying.
+        let hint = MacCopyCLI.adbHint(after: .screenChanged, via: .builtIn(remembered: false))
+        #expect(hint != nil && hint?.contains("capture-scroll --adb") == true)
+        // A phone that remembered by itself can't have been the one showing the box.
+        #expect(MacCopyCLI.adbHint(after: .screenChanged, via: .builtIn(remembered: true)) == nil)
+        // Something else ended the capture, or nothing did: nothing to say.
+        #expect(MacCopyCLI.adbHint(after: .lostTrack, via: .builtIn(remembered: false)) == nil)
+        #expect(MacCopyCLI.adbHint(after: nil, via: .builtIn(remembered: false)) == nil)
+        // Reading through the adb command already leaves the box out of it.
+        #expect(MacCopyCLI.adbHint(after: .screenChanged, via: .adb(fellBack: true)) == nil)
     }
 
     private func temporaryDirectory() throws -> URL {

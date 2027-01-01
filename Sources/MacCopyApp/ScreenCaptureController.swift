@@ -236,10 +236,12 @@ public final class ScreenCaptureController {
         }
     }
 
-    /// Where the connection is at, from the opening.
+    /// Where the connection is at, from the opening. Only the waiting stage moves the phase:
+    /// `.connecting` is where it already is, and `.allowedAfterAsking` is an outcome, not a
+    /// place to be — arriving late, it must not pull the phase back.
     private func noted(_ stage: ADBSession.Stage, generation: Int) {
         guard generation == self.generation, !givenUp, isBusy else { return }
-        phase = stage == .waitingForAuthorization ? .waitingForAuthorization : .opening
+        if stage == .waitingForAuthorization { phase = .waitingForAuthorization }
     }
 
     /// The phone is connected: from here its screen is being read.

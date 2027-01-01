@@ -10,6 +10,10 @@ public actor ADBSession {
     public enum Stage: Sendable, Equatable {
         case connecting
         case waitingForAuthorization
+        /// The phone let this Mac in only after its Allow box was answered: it didn't remember
+        /// the Mac by itself. Told once the connection is through, so whoever is counting can
+        /// tell a phone that keeps asking from one that remembers.
+        case allowedAfterAsking
     }
 
     public typealias Progress = @Sendable (Stage) -> Void

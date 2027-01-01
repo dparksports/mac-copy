@@ -338,7 +338,7 @@ struct MacCopyCLI {
 
     /// One picture of the phone's screen, as it is now.
     static func screenshot(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
-        try await withDebugScreen(arguments, source: source, log: log) { screen in
+        try await withDebugScreen(arguments, source: source, log: log) { screen, _ in
             let image: CapturedImage
             do {
                 image = try await ScrollCapture.screenshot(of: screen)
@@ -357,7 +357,7 @@ struct MacCopyCLI {
         // The first Ctrl-C asks for the capture to stop and save what it has; a second stops it now.
         let interrupts = Interrupts()
         let progress = ProgressPrinter()
-        try await withDebugScreen(arguments, source: source, log: log) { screen in
+        try await withDebugScreen(arguments, source: source, log: log) { screen, via in
             fputs("Swiping toward the start of what's on the screen. Leave the phone alone; Ctrl-C stops and saves what's captured.\n", stderr)
             let capture = try await ScrollCapture.run(
                 screen: screen,
@@ -378,9 +378,20 @@ struct MacCopyCLI {
                 }
             }
             if let ending = capture.ending {
+                if let hint = adbHint(after: ending, via: via) {
+                    fputs(hint + "\n", stderr)
+                }
                 throw Failure("\(ending.message) What was captured up to then is in the file above.")
             }
         }
+    }
+
+    /// The line said when a capture was cut short by something else coming up and the phone
+    /// had needed its Allow box this time: the intruder was quite probably that box again,
+    /// and the adb command reads the screen without ever showing it.
+    static func adbHint(after ending: CaptureEnding?, via: OpenedVia) -> String? {
+        guard ending == .screenChanged, case .builtIn(remembered: false) = via else { return nil }
+        return "If what came up was the \"Allow USB debugging?\" box again, the adb command can read the screen without it: `maccopy capture-scroll --adb`."
     }
 
     // MARK: The phone's screen
@@ -394,7 +405,7 @@ struct MacCopyCLI {
             let keys = ADBKeyStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("maccopy-demo-key-" + UUID().uuidString))
             let phone = SimulatedAdbd(display: SimulatedChatScreen(SimulatedConversation(scale: 2, bubbles: 40)), keys: keys)
             let session = try await ADBSession.open(transport: phone.makeTransport(), keys: keys, log: log)
-            return (ADBOpenedScreen(session: session), .builtIn)
+            return (ADBOpenedScreen(session: session), .builtIn(remembered: true))
         }
         // First the Mac's own look at the bus, so the same things are said when there's no
         // phone to read the screen of, whichever stack would have done the reading.
@@ -430,7 +441,7 @@ struct MacCopyCLI {
         }
     }
 
-    static func withDebugScreen(_ arguments: Arguments, source: Source, log: DiagnosticsLog, _ body: (any ScrollingScreen) async throws -> Void) async throws {
+    static func withDebugScreen(_ arguments: Arguments, source: Source, log: DiagnosticsLog, _ body: (any ScrollingScreen, OpenedVia) async throws -> Void) async throws {
         let (opened, via) = try await connectScreen(arguments, source: source, log: log)
         if let phone = opened.phoneDescription {
             print("Phone: \(phone)")
@@ -439,7 +450,7 @@ struct MacCopyCLI {
             print(caption)
         }
         do {
-            try await body(opened.screen)
+            try await body(opened.screen, via)
         } catch {
             await opened.close()
             throw error
@@ -594,7 +605,7 @@ struct MacCopyCLI {
 
     // MARK: Helpers
 
-    static let version = "2027.01.01.1"
+    static let version = "2027.01.01.2"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }

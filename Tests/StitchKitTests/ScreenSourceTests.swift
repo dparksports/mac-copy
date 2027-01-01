@@ -41,6 +41,67 @@ import StitchKit
         await opened.close()
     }
 
+    @Test func aPhoneThatAsksEveryTimeHandsThePhoneToTheAdbCommandEvenWhenItSaysYes() async throws {
+        let memory = HeadMemory()
+        let asks = Tally()
+        let adbRuns = Tally()
+        let source = ScreenSource(
+            log: log,
+            memory: memory,
+            builtin: { progress, _ in
+                _ = asks.next()
+                // The box was shown and answered, every time: the capture works, but the
+                // phone never remembers this Mac by itself.
+                progress(.waitingForAuthorization)
+                progress(.allowedAfterAsking)
+                return AnsweredScreen()
+            },
+            adb: { _, _, _ in
+                _ = adbRuns.next()
+                return AnsweredScreen()
+            }
+        )
+
+        // Two captures that each needed the Allow box: both work, and that's exactly the
+        // trouble with a phone that keeps forgetting, so the adb command is remembered as
+        // the way to read it.
+        let first = try await source.openScreen(progress: { _ in })
+        #expect(first.via == .builtIn(remembered: false))
+        #expect(!memory.engaged)
+        _ = try await source.openScreen(progress: { _ in })
+        #expect(memory.engaged)
+        #expect(log.snapshot().contains { $0.message.contains("keeps asking to be allowed") })
+
+        let third = try await source.openScreen(progress: { _ in })
+        #expect(third.via == .adb(fellBack: true))
+        #expect(adbRuns.value == 1 && asks.value == 2)
+        await third.opened.close()
+        await first.opened.close()
+    }
+
+    @Test func aPhoneThatRemembersByItselfIsNotCountedAgainstIt() async throws {
+        let memory = HeadMemory()
+        let asks = Tally()
+        let source = ScreenSource(
+            log: log,
+            memory: memory,
+            builtin: { progress, _ in
+                // Asks on odd turns, remembers on even ones.
+                if asks.next() % 2 == 1 { progress(.allowedAfterAsking) }
+                return AnsweredScreen()
+            },
+            adb: { _, _, _ in AnsweredScreen() }
+        )
+
+        for _ in 0..<4 {
+            let opened = try await source.openScreen(progress: { _ in })
+            await opened.opened.close()
+        }
+
+        // An ask followed by a remembered connection, twice over: never two asks in a row.
+        #expect(!memory.engaged)
+    }
+
     @Test func aCaptureThatWorksPutsTheCountBackToNothing() async throws {
         let memory = HeadMemory()
         let asks = Tally()
@@ -144,7 +205,7 @@ import StitchKit
 
         // The adb command was there once; now it isn't. The fallback is forgotten and MacCopy's
         // own stack does the reading rather than fail for want of a program.
-        #expect(via == .builtIn)
+        #expect(via == .builtIn(remembered: true))
         #expect(asks.value == 1 && !memory.engaged)
         await opened.close()
     }

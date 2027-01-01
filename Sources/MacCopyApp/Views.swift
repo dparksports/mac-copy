@@ -1380,6 +1380,13 @@ struct ScreenCaptureSheet: View {
             } else {
                 Text(capture.sizeDescription)
             }
+            // The intruder was quite possibly the Allow box again: this connection needed it,
+            // and the box is the one thing a phone that keeps forgetting shows by itself.
+            if capture.ending == .screenChanged, case .builtIn(remembered: false) = capture.via {
+                Text("If that was the \"Allow USB debugging?\" box again, the adb command can read the screen without it: Settings → Screenshots.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if let via = capture.via, let caption = via.caption {
                 Text(caption)
                     .font(.caption)

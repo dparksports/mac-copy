@@ -45,7 +45,7 @@ import Testing
 
         let session = try await ADBSession.open(transport: phone.transport, keys: keys, log: log, progress: stages.record)
 
-        #expect(stages.stages == [.connecting, .waitingForAuthorization])
+        #expect(stages.stages == [.connecting, .waitingForAuthorization, .allowedAfterAsking])
         #expect(phone.tokensSent == 2)
         #expect(phone.publicKeys.count == 1)
         #expect(phone.publicKeys.first?.hasSuffix(" MacCopy") == true)

@@ -65,6 +65,7 @@ final class ADBConnection: @unchecked Sendable {
                     log.info("adb", challenges == 1
                         ? "Connected; the phone remembered this Mac and answered the signature alone (messages up to \(maxPayload) bytes)"
                         : "Connected after the phone's Allow box was answered (messages up to \(maxPayload) bytes)")
+                    if asked { progress(.allowedAfterAsking) }
                     return
                 case .auth:
                     guard packet.arg0 == ADBPacket.AuthType.token.rawValue else {
