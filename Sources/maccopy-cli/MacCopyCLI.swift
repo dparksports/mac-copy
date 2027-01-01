@@ -605,7 +605,7 @@ struct MacCopyCLI {
 
     // MARK: Helpers
 
-    static let version = "2027.01.01.3"
+    static let version = "2027.01.01.4"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }

@@ -2,8 +2,9 @@
 # Assembles MacCopy.app from the release build: a plain bundle with an Info.plist, signed
 # ad hoc so it runs on this Mac. Distributing it needs proper signing; this script doesn't.
 #
-# The app holds no helper bundles yet. When the Finder-volume extension lands, it goes into
-# Contents/PlugIns/ here too.
+# The app carries Google's adb command in Contents/Resources/platform-tools, so the screen
+# fallback works on a Mac with nothing installed. The zip is fetched once and cached under
+# .build/, so repeat builds don't re-download it.
 #
 # Usage: Scripts/make-app.sh [OUTPUT-DIRECTORY]
 #
@@ -18,7 +19,7 @@ APP_NAME="MacCopy"
 # "maccopy" would share a folder on a case-insensitive disk. See the note in Package.swift.
 PRODUCT="${APP_NAME}App"
 BUNDLE_ID="com.dparksports.maccopy"
-VERSION="2027.01.01.3"
+VERSION="2027.01.01.4"
 BUILD_DATE="2027-01-01"   # set when a release is cut; shown as the build number, and by the app
 OUT_DIR="${1:-.}"
 
@@ -34,6 +35,30 @@ rm -rf "$OUT_DIR/$APP_NAME.app"
 mkdir -p "$OUT_DIR/$APP_NAME.app/Contents/MacOS" "$OUT_DIR/$APP_NAME.app/Contents/Resources"
 cp "$BIN" "$OUT_DIR/$APP_NAME.app/Contents/MacOS/$APP_NAME"
 cp Resources/MacCopy.icns "$OUT_DIR/$APP_NAME.app/Contents/Resources/MacCopy.icns"
+
+# The adb command MacCopy carries, for a screen fallback that must work with nothing
+# installed on the Mac. The zip is Google's own platform-tools (Apache 2.0); only the
+# command, its description and the license notice are carried — adb links against system
+# frameworks alone, so no dylibs come with it.
+PLATFORM_TOOLS_CACHE=".build/platform-tools-cache/platform-tools-latest-darwin.zip"
+if [ ! -f "$PLATFORM_TOOLS_CACHE" ]; then
+    mkdir -p .build/platform-tools-cache
+    echo "Fetching Google's platform-tools (about 16 MB, once)…"
+    if ! curl -fsSL --max-time 300 -o "$PLATFORM_TOOLS_CACHE" \
+        https://dl.google.com/android/repository/platform-tools-latest-darwin.zip; then
+        echo "warning: couldn't download platform-tools; building WITHOUT the carried adb command" >&2
+    fi
+fi
+if [ -f "$PLATFORM_TOOLS_CACHE" ]; then
+    EXTRACT=".build/platform-tools-cache/extracted-make"
+    rm -rf "$EXTRACT"
+    ditto -x -k "$PLATFORM_TOOLS_CACHE" "$EXTRACT"
+    mkdir -p "$OUT_DIR/$APP_NAME.app/Contents/Resources/platform-tools"
+    PT="$EXTRACT/platform-tools"
+    cp "$PT/adb" "$PT/source.properties" "$PT/NOTICE.txt" "$OUT_DIR/$APP_NAME.app/Contents/Resources/platform-tools/"
+    chmod 755 "$OUT_DIR/$APP_NAME.app/Contents/Resources/platform-tools/adb"
+    rm -rf "$EXTRACT"
+fi
 
 cat > "$OUT_DIR/$APP_NAME.app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

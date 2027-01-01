@@ -50,7 +50,9 @@ final class BrowserUIState {
 
 @main
 struct MacCopyMain: App {
-    let model = AppModel()
+    // The app checks for a newer adb quietly at launch; tests build their own model without
+    // one, so nothing in the test suite reaches the network.
+    let model = AppModel(adbUpdater: ADBUpdater())
     let ui = BrowserUIState()
 
     var body: some Scene {
@@ -1471,7 +1473,7 @@ struct SettingsView: View {
             importerTab
                 .tabItem { Label("Photo Import", systemImage: "photo.on.rectangle") }
         }
-        .frame(width: 480, height: 390)
+        .frame(width: 480, height: 480)
     }
 
     private var generalTab: some View {
@@ -1532,6 +1534,29 @@ struct SettingsView: View {
                     Button("Try MacCopy's own stack again") {
                         model.retryBuiltinScreen()
                     }
+                }
+                if let carried = model.carriedADB {
+                    Text("The adb command in use: \(carried.description), carried by MacCopy or downloaded by it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let latest = model.adbUpdate {
+                    Text("A newer adb is available from Google: \(latest.revision)\(latest.released.map { " (" + CarriedADB.dateText($0) + ")" } ?? "").")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Button("Download and Use") {
+                            Task { await model.downloadADBUpdate() }
+                        }
+                        .disabled(model.adbUpdateState == .downloading)
+                        if model.adbUpdateState == .downloading {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                }
+                if case .failed(let message) = model.adbUpdateState {
+                    Text(message).font(.caption).foregroundStyle(.red)
                 }
             }
         }

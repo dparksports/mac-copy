@@ -1,4 +1,5 @@
 import ADBKit
+import Darwin
 import Foundation
 import MTPKit
 
@@ -138,16 +139,37 @@ public struct StockADBScreen: ScrollingScreen {
 
     // MARK: Opening
 
-    /// The places an adb command might live on a Mac, in the order they're tried: Homebrew,
-    /// the shell's PATH, and Android Studio's SDK. A PATH entry is joined with the command's
-    /// name — the directories on PATH are not themselves adb, and macOS reports any
-    /// traversable directory as "executable", so a bare entry would be mistaken for one.
-    public static func findADBCandidates() -> [String] {
-        var candidates = ["/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
+    /// The places an adb command might live on a Mac, in the order they're tried: the copy
+    /// a download put in Application Support, the copy MacCopy itself carries, and only
+    /// then the machine's own — Homebrew, the shell's PATH, and Android Studio's SDK — so
+    /// the fallback never depends on what the machine happens to have. A PATH entry is
+    /// joined with the command's name — the directories on PATH are not themselves adb,
+    /// and macOS reports any traversable directory as "executable", so a bare entry would
+    /// be mistaken for one.
+    public static func findADBCandidates(downloadedRoot: String? = nil, carriedRoot: String? = nil) -> [String] {
+        var candidates: [String?] = [
+            (downloadedRoot ?? CarriedADB.downloadedFolder().path) + "/adb",
+            (carriedRoot ?? CarriedADB.carriedFolder()?.path).map { $0 + "/adb" },
+        ]
+        candidates += ["/opt/homebrew/bin/adb", "/usr/local/bin/adb"]
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
         candidates += pathCandidates(path)
         candidates += [NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb"]
-        return candidates
+        return candidates.compactMap { $0 }
+    }
+
+    /// Lifts a Gatekeeper quarantine off a copy MacCopy put there itself — the app bundle's
+    /// or the downloaded one. MacCopy never writes the marker, but a bundle carried through
+    /// a browser may arrive wearing it, and one `removexattr` settles it before the system
+    /// is asked to run the command. Anything outside MacCopy's own folders is left alone.
+    static func stripQuarantineIfOurs(_ path: String, ourPrefixes: [String]? = nil) {
+        let prefixes = ourPrefixes ?? [
+            CarriedADB.downloadedFolder().deletingLastPathComponent().path,
+            Bundle.main.resourceURL?.path,
+            Bundle.main.bundleURL.path,
+        ].compactMap { $0 }
+        guard prefixes.contains(where: { path.hasPrefix($0) }) else { return }
+        removexattr(path, "com.apple.quarantine", 0)
     }
 
     /// Each entry of a PATH, as where adb would sit in it.
@@ -198,6 +220,7 @@ public struct StockADBScreen: ScrollingScreen {
         // about the phone is said on unchanged — it's adb, and the phone is the problem.
         var seenButUnrunnable: String?
         for candidate in candidates ?? findADBCandidates() where isUsableADBFile(atPath: candidate) {
+            Self.stripQuarantineIfOurs(candidate)
             let version: ADBCommandOutput
             do {
                 version = try await runner.run(candidate, ["version"], timeout: 10)

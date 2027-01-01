@@ -733,6 +733,96 @@ import TransferKit
         model.retryBuiltinScreen()
         #expect(!model.screenFallbackEngaged)
     }
+
+    @Test func theCarriedAdbIsShownAndItsUpdateIsOfferedAndInstalled() async throws {
+        // What MacCopy has "downloaded" already, in a folder of the test's own: 37.0.3.
+        let home = makeTemporaryDirectory()
+        let downloaded = home.appendingPathComponent("MacCopy/platform-tools", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloaded, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: downloaded.appendingPathComponent("adb"))
+        try Data("Pkg.Revision=37.0.3\n".utf8).write(to: downloaded.appendingPathComponent("source.properties"))
+
+        // Google offers 38.1.0, both the manifest and the zip served from a table, so the
+        // whole flow — quiet check at launch, offer, download — never leaves the machine.
+        let zipURL = URL(string: "https://dl.google.com/android/repository/platform-tools_r38.1.0-darwin.zip")!
+        let responses: [String: Data] = [
+            ADBUpdater.manifestURL.absoluteString: Data(Self.adbManifest.utf8),
+            zipURL.absoluteString: try Self.fixtureADBZip(revision: "38.1.0"),
+        ]
+        let updater = ADBUpdater(log: log, fetch: { request in
+            if request.httpMethod == "HEAD" {
+                return (nil, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Last-Modified": "Thu, 19 Nov 2026 19:01:07 GMT"])!)
+            }
+            guard let data = responses[request.url?.absoluteString ?? ""] else {
+                return (Data(), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            }
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }, downloadedRoot: downloaded.path)
+
+        let model = AppModel(
+            monitor: ScriptedDeviceSource(devices: [], delivery: .immediate),
+            photoIndexStore: PhotoIndexStore(fileURL: makeTemporaryDirectory().appendingPathComponent("photos.json")),
+            defaults: UserDefaults(suiteName: "adb-\(UUID().uuidString)")!,
+            log: log,
+            adbUpdater: updater
+        )
+        // The carried line is read at construction, updater or no updater.
+        #expect(model.carriedADB?.revision == "37.0.3")
+        #expect(model.adbUpdate == nil && model.adbUpdateState == .idle)
+
+        model.start()
+        defer { Task { await model.stop() } }
+        // The quiet check at launch finds the newer one and offers it; nothing downloads
+        // by itself.
+        #expect(await eventually { model.adbUpdate?.revision == "38.1.0" })
+        #expect(model.carriedADB?.revision == "37.0.3")
+
+        // The person asks: the newer one is installed, the offer is cleared, and what's in
+        // use is now the new one.
+        await model.downloadADBUpdate()
+        #expect(model.adbUpdateState == .idle)
+        #expect(model.adbUpdate == nil)
+        #expect(model.carriedADB?.revision == "38.1.0")
+    }
+
+    /// A manifest in Google's shape, naming 38.1.0 for the Mac.
+    private static let adbManifest = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <sdk:sdk-repository
+        xmlns:sdk="http://schemas.android.com/repository/android/generic/09">
+      <sdk:remotePackage path="platform-tools">
+        <sdk:revision><sdk:major>38</sdk:major><sdk:minor>1</sdk:minor><sdk:micro>0</sdk:micro></sdk:revision>
+        <sdk:archives>
+          <sdk:archive><sdk:host-os>macosx</sdk:host-os><sdk:url>platform-tools_r38.1.0-darwin.zip</sdk:url></sdk:archive>
+        </sdk:archives>
+      </sdk:remotePackage>
+    </sdk:sdk-repository>
+    """
+
+    /// A platform-tools zip whose adb is a runnable script saying it is `revision`.
+    private static func fixtureADBZip(revision: String) throws -> Data {
+        let staging = makeTemporaryDirectory()
+        let folder = staging.appendingPathComponent("platform-tools", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let adb = folder.appendingPathComponent("adb")
+        try Data("#!/bin/sh\necho \"Android Debug Bridge version \(revision)\"\n".utf8).write(to: adb)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: adb.path)
+        try Data("Pkg.Revision=\(revision)\n".utf8).write(to: folder.appendingPathComponent("source.properties"))
+        try Data("Apache License 2.0\n".utf8).write(to: folder.appendingPathComponent("NOTICE.txt"))
+        let zip = staging.appendingPathComponent("fixture.zip")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        // The staging folder is archived, so the zip carries platform-tools as an entry,
+        // the way Google's does.
+        process.arguments = ["-c", "-k", staging.path, zip.path]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            Issue.record("the fixture zip failed to build")
+            return Data()
+        }
+        return try Data(contentsOf: zip)
+    }
 }
 
 extension TransferState {

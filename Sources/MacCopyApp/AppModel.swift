@@ -206,11 +206,49 @@ public final class AppModel {
     /// The fallback state itself, shared with the command-line tool through the defaults.
     let screenFallback: DefaultsScreenFallbackMemory
 
+    // MARK: The carried adb command
+
+    /// The adb command MacCopy carries or has downloaded: its version, and when Google
+    /// shipped it. Read once, shown in Settings, and what an update check compares against.
+    public private(set) var carriedADB: CarriedADBInfo?
+    /// A newer adb Google offers, when the quiet launch check found one.
+    public private(set) var adbUpdate: ADBLatest?
+    /// Where a download stands, for the button and its spinner.
+    public private(set) var adbUpdateState = ADBUpdateState.idle
+    /// The update checker. Nil in tests and anywhere the check shouldn't reach the network;
+    /// the carried line above is read regardless.
+    private let adbUpdater: ADBUpdater?
+    private var adbUpdateTask: Task<Void, Never>?
+
     /// Gives MacCopy's own stack another chance with this phone: the next capture opens it,
     /// rather than going straight to the adb command.
     public func retryBuiltinScreen() {
         screenFallback.clear()
         screenFallbackEngaged = false
+    }
+
+    /// Downloads the newer adb Google offers and starts using it. The button in Settings.
+    public func downloadADBUpdate() async {
+        guard let updater = adbUpdater, let latest = adbUpdate else { return }
+        adbUpdateState = .downloading
+        do {
+            carriedADB = try await updater.install(latest)
+            adbUpdate = nil
+            adbUpdateState = .idle
+            log.info("screen", "The adb command is now \(carriedADB?.description ?? "")")
+        } catch {
+            adbUpdateState = .failed(error.localizedDescription)
+            log.warning("screen", "The adb download didn't work: \(error.localizedDescription)")
+        }
+    }
+
+    /// What a quiet check found: a newer version is offered, and the settings can say so.
+    private func noteADBLatest(_ latest: ADBLatest) {
+        let inUse = carriedADB?.revision ?? ""
+        if CarriedADB.compareRevision(latest.revision, inUse) > 0 {
+            adbUpdate = latest
+            log.info("adb", "A newer adb is available: \(latest.revision) (this Mac uses \(inUse.isEmpty ? "none" : inUse))")
+        }
     }
     /// The importer MacCopy last asked to stand down, named for the person: shown under
     /// Settings, and read by tests. Nil until an ask has happened this launch.
@@ -339,7 +377,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2027.01.01.3"
+            return "2027.01.01.4"
         }
         return number
     }()
@@ -352,7 +390,8 @@ public final class AppModel {
         photoIndexStore: PhotoIndexStore = .standard(),
         defaults: UserDefaults = .standard,
         log: DiagnosticsLog = .shared,
-        screenCapture: ScreenCaptureController? = nil
+        screenCapture: ScreenCaptureController? = nil,
+        adbUpdater: ADBUpdater? = nil
     ) {
         self.log = log
         self.photoIndexStore = photoIndexStore
@@ -378,6 +417,10 @@ public final class AppModel {
         screenBackend = ScreenBackend(rawValue: defaults.string(forKey: "screenBackend") ?? "") ?? .automatic
         adbPath = defaults.string(forKey: "adbPath") ?? ""
         screenFallbackEngaged = fallback.engaged
+        self.adbUpdater = adbUpdater
+        // The carried adb's identity is read locally, updater or not, so Settings can name
+        // what's in use even where the check for a newer one never runs.
+        carriedADB = adbUpdater?.carriedOrDownloadedInfo() ?? CarriedADB.preferredInfo()
         // The settings stay in step with what a capture finds out, whichever tool found it.
         fallback.observe { engaged in
             Task { @MainActor [weak self] in self?.screenFallbackEngaged = engaged }
@@ -404,6 +447,14 @@ public final class AppModel {
     public func start() {
         guard connectorTask == nil else { return }
         refreshPhotoImportState()
+        // A quiet check, once, for a newer adb than the one carried: nothing shows unless
+        // it finds one, and nothing is downloaded until the person asks.
+        if let updater = adbUpdater {
+            adbUpdateTask = Task { [weak self, updater] in
+                guard let latest = try? await updater.latest() else { return }
+                await self?.noteADBLatest(latest)
+            }
+        }
         connectorTask = Task { [weak self] in
             await self?.connector.start()
             // A stream that ends at once, if there's no model left to hand the changes to.
@@ -444,6 +495,8 @@ public final class AppModel {
         queueTask = nil
         eventTask?.cancel()
         eventTask = nil
+        adbUpdateTask?.cancel()
+        adbUpdateTask = nil
         await connector.stop()
     }
 
