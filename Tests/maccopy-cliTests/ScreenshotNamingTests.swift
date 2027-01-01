@@ -86,6 +86,18 @@ import Testing
         #expect(parsed.positional.isEmpty)
     }
 
+    @Test func theAdbFlagNamesTheCommandToReadWith() {
+        // `--adb /path` says where the adb command is; a bare `--adb` leaves the path to be
+        // looked up in the usual places.
+        #expect(arguments(["--adb", "/opt/homebrew/bin/adb"]).option("adb") == "/opt/homebrew/bin/adb")
+        #expect(arguments(["--adb=/usr/local/bin/adb"]).option("adb") == "/usr/local/bin/adb")
+        #expect(arguments(["--adb"]).flag("adb"))
+        #expect(arguments(["--adb"]).option("adb") == nil)
+        // Without it, neither is set: MacCopy's own stack goes first, and the adb command is
+        // its own fallback.
+        #expect(arguments([]).option("adb") == nil && !arguments([]).flag("adb"))
+    }
+
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("maccopy-cliTests-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

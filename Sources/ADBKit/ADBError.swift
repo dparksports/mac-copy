@@ -169,6 +169,7 @@ public enum ADBAdvice: Sendable, Equatable {
                 "Wake the phone and look for the \"Allow USB debugging?\" box.",
                 "Tick \"Always allow from this computer\" so this is the last time it asks, then tap Allow.",
                 "If there's no box, unplug the phone and plug it back in with its screen unlocked.",
+                "If the phone keeps asking even with that ticked, the adb command can read the screen instead: Settings, Screenshots, \"The adb command\" (or `--adb` on the command line).",
             ]
         }
     }

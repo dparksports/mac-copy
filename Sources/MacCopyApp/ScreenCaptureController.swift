@@ -15,21 +15,6 @@ import StitchKit
 @MainActor
 @Observable
 public final class ScreenCaptureController {
-    /// How the phone's debug service is reached. The Mac's USB bus, unless a test hands in a
-    /// simulated phone. Told which stage the connection is at, so the window can say when the
-    /// phone is waiting to be tapped.
-    public typealias Opening = @Sendable (_ progress: @escaping ADBSession.Progress) async throws -> ADBSession
-
-    /// Over the USB bus: the first phone with USB debugging switched on.
-    public nonisolated static let overUSB: Opening = { progress in
-        let devices = try USBDevice.list()
-        guard let phone = ScreenAccess.phone(in: devices) else {
-            if let blocker = ScreenAccess.blocker(in: devices) { throw blocker }
-            throw ScreenAccessError(headline: "The Mac can't see a phone with USB debugging switched on.", advice: nil)
-        }
-        return try await ADBSession.open(device: phone, progress: progress)
-    }
-
     public enum Phase: Equatable {
         case idle
         /// Talking to the phone's debug service.
@@ -80,8 +65,10 @@ public final class ScreenCaptureController {
     public private(set) var wasStopped = false
     public private(set) var failure: Failure?
     public private(set) var savedTo: [URL] = []
+    /// What the phone's screen was opened through, for the capture sheet to say.
+    public private(set) var via: OpenedVia?
 
-    private let opening: Opening
+    private let source: ScreenSource
     private let log: DiagnosticsLog
     /// Set by `stop`, read from the capture as it runs off the main actor.
     private let stopAsked = Flag()
@@ -90,8 +77,8 @@ public final class ScreenCaptureController {
     /// Bumped whenever a new capture starts, so progress from the last one is dropped.
     private var generation = 0
 
-    public init(opening: @escaping Opening = ScreenCaptureController.overUSB, log: DiagnosticsLog = .shared) {
-        self.opening = opening
+    public init(source: ScreenSource = ScreenSource(), log: DiagnosticsLog = .shared) {
+        self.source = source
         self.log = log
     }
 
@@ -111,8 +98,8 @@ public final class ScreenCaptureController {
 
     /// One picture of the screen as it is now.
     public func takeScreenshot() async {
-        await run(scrolling: false) { session, _ in
-            let image = try await ScrollCapture.screenshot(of: ADBScrollingScreen(session: session))
+        await run(scrolling: false) { screen, _ in
+            let image = try await ScrollCapture.screenshot(of: screen)
             return ([image], nil)
         }
     }
@@ -121,8 +108,8 @@ public final class ScreenCaptureController {
     /// messages and watches, until two swipes in a row move nothing or `stop` is called.
     public func captureScrollingScreen() async {
         let stopAsked = self.stopAsked
-        await run(scrolling: true) { session, report in
-            let capture = try await ScrollCapture.run(screen: ADBScrollingScreen(session: session), shouldStop: { stopAsked.isSet }, onProgress: report)
+        await run(scrolling: true) { screen, report in
+            let capture = try await ScrollCapture.run(screen: screen, shouldStop: { stopAsked.isSet }, onProgress: report)
             return (capture.images, capture.ending)
         }
     }
@@ -167,11 +154,11 @@ public final class ScreenCaptureController {
 
     // MARK: Running a capture
 
-    /// Opens a session, runs `capture` on it with a way to report progress, and closes it again.
-    /// What comes of it is shown unless the sheet was closed meanwhile.
+    /// Opens the phone's screen, runs `capture` over it with a way to report progress, and
+    /// closes it again. What comes of it is shown unless the sheet was closed meanwhile.
     private func run(
         scrolling: Bool,
-        _ capture: @escaping @Sendable (ADBSession, _ report: @escaping @Sendable (ScrollCapture.Progress) -> Void) async throws -> (images: [CapturedImage], ending: CaptureEnding?)
+        _ capture: @escaping @Sendable (any ScrollingScreen, _ report: @escaping @Sendable (ScrollCapture.Progress) -> Void) async throws -> (images: [CapturedImage], ending: CaptureEnding?)
     ) async {
         guard !isBusy else { return }
         stopAsked.clear()
@@ -187,29 +174,30 @@ public final class ScreenCaptureController {
         preview = nil
         swipes = 0
         screens = 0
+        via = nil
         isPresented = true
         phase = .opening
         let generation = self.generation
-        let opening = self.opening
+        let source = self.source
         let log = self.log
         // The work runs off the main actor; what it reports comes back here with its generation.
-        let outcome: Result<(images: [CapturedImage], ending: CaptureEnding?), Error> = await Task.detached { [weak self] in
+        let outcome: Result<(images: [CapturedImage], ending: CaptureEnding?, via: OpenedVia), Error> = await Task.detached { [weak self] in
             // Held for as long as the capture runs, so it can report back; a sheet closed meanwhile
             // is `givenUp`, and the report is dropped there.
             guard let controller = self else { return .failure(CancellationError()) }
             do {
-                let session = try await opening { stage in
+                let (opened, via) = try await source.openScreen { stage in
                     Task { @MainActor in controller.noted(stage, generation: generation) }
                 }
                 await controller.opened(generation: generation)
                 do {
-                    let captured = try await capture(session) { progress in
+                    let captured = try await capture(opened.screen) { progress in
                         Task { @MainActor in controller.show(progress, generation: generation) }
                     }
-                    await session.close()
-                    return .success(captured)
+                    await opened.close()
+                    return .success((captured.images, captured.ending, via))
                 } catch {
-                    await session.close()
+                    await opened.close()
                     throw error
                 }
             } catch {
@@ -224,11 +212,12 @@ public final class ScreenCaptureController {
             return
         }
         switch outcome {
-        case .success(let (images, ending)):
+        case .success(let (images, ending, via)):
             self.images = images
             self.ending = ending
             self.wasStopped = stopAsked.isSet && ending == nil
             self.preview = images.last.flatMap(Self.thumbnail)
+            self.via = via
             self.phase = .done
             let rows = images.reduce(0) { $0 + $1.height }
             log.info("screen", scrolling ? "Scrolling capture: \(swipes) swipes, \(rows) rows\(ending == nil ? "" : ", ended early: \(ending?.message ?? "")")" : "Screenshot \(images.first?.width ?? 0)×\(images.first?.height ?? 0)")
@@ -279,6 +268,7 @@ public final class ScreenCaptureController {
         wasStopped = false
         failure = nil
         savedTo = []
+        via = nil
         givenUp = false
     }
 

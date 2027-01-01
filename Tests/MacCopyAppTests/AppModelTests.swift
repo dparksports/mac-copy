@@ -5,6 +5,7 @@ import Testing
 import UniformTypeIdentifiers
 
 import MTPKit
+import StitchKit
 import SupportKit
 import TransferKit
 @testable import MacCopyApp
@@ -674,6 +675,63 @@ import TransferKit
             model.places.first { $0.name == "Downloads" && $0.route == ["Download"] }
         }
         #expect(restored != nil)
+    }
+
+    @Test func theScreenBackendAndTheAdbPathAreKeptBetweenRuns() throws {
+        // Own defaults, so the machine's real choice isn't touched.
+        let suite = "screen-backend-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let model = AppModel(
+            monitor: ScriptedDeviceSource(devices: [], delivery: .immediate),
+            photoIndexStore: PhotoIndexStore(fileURL: makeTemporaryDirectory().appendingPathComponent("photos.json")),
+            defaults: defaults,
+            log: log
+        )
+
+        // Automatic, with adb wherever it likes: the defaults.
+        #expect(model.screenBackend == .automatic)
+        #expect(model.adbPath.isEmpty)
+        #expect(!model.screenFallbackEngaged)
+
+        model.screenBackend = .adb
+        model.adbPath = "/opt/homebrew/bin/adb"
+
+        // A model made afterwards reads the same choices back.
+        let again = AppModel(
+            monitor: ScriptedDeviceSource(devices: [], delivery: .immediate),
+            photoIndexStore: PhotoIndexStore(fileURL: makeTemporaryDirectory().appendingPathComponent("photos.json")),
+            defaults: defaults,
+            log: log
+        )
+        #expect(again.screenBackend == .adb)
+        #expect(again.adbPath == "/opt/homebrew/bin/adb")
+
+        // A choice made in settings is a fresh start for the built-in stack, whatever the
+        // choice: the fallback is forgotten along with it.
+        DefaultsScreenFallbackMemory(defaults: defaults).engage()
+        model.screenBackend = .builtIn
+        #expect(!model.screenFallbackEngaged)
+        #expect(defaults.bool(forKey: DefaultsScreenFallbackMemory.key) == false)
+    }
+
+    @Test func aFallbackTheCaptureFoundOutAboutReachesTheSettings() async throws {
+        let defaults = UserDefaults(suiteName: "screen-fallback-\(UUID().uuidString)")!
+        let model = AppModel(
+            monitor: ScriptedDeviceSource(devices: [], delivery: .immediate),
+            photoIndexStore: PhotoIndexStore(fileURL: makeTemporaryDirectory().appendingPathComponent("photos.json")),
+            defaults: defaults,
+            log: log
+        )
+        #expect(!model.screenFallbackEngaged)
+
+        // The state a capture can change from wherever it runs, mirrored where the settings
+        // can see it, and cleared the same way.
+        model.screenFallback.engage()
+        let reached = await eventually { model.screenFallbackEngaged }
+        #expect(reached)
+
+        model.retryBuiltinScreen()
+        #expect(!model.screenFallbackEngaged)
     }
 }
 

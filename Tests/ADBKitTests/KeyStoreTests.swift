@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import MTPKit
 import Security
 import Testing
 @testable import ADBKit
@@ -142,6 +144,65 @@ import Testing
         #expect(try Layout(line).words == 64)
         // What replaced it reads back the same next time.
         #expect(try ADBKeyStore(fileURL: keys.fileURL).publicKeyLine() == line)
+    }
+
+    @Test func theFingerprintIsTheOneThePhonesBoxShows() throws {
+        let (keys, directory) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let fingerprint = try keys.fingerprint()
+
+        // MD5, as 16 uppercase pairs joined with colons — the form the phone's box shows, so
+        // a person can hold the log next to the phone's screen and compare.
+        #expect(fingerprint.count == 47)
+        #expect(fingerprint.allSatisfy { $0.isHexDigit || $0 == ":" })
+        #expect(fingerprint == fingerprint.uppercased())
+        // Same key, same fingerprint, every time it's asked for.
+        #expect(try keys.fingerprint() == fingerprint)
+        // The fingerprint is MD5 of the public key as sent: decode the line the phone got,
+        // hash those bytes, and it has to come out the same. A different route to the same
+        // answer, so a mistake in either path shows up here.
+        let line = try keys.publicKeyLine()
+        let base64 = try #require(line.split(separator: " ").first)
+        let sent = try #require(Data(base64Encoded: String(base64)))
+        let expected = Insecure.MD5.hash(data: sent)
+            .map { String(format: "%02X", $0) }
+            .joined(separator: ":")
+        #expect(fingerprint == expected)
+    }
+
+    @Test func aKeyBeingMadeIsSaidInTheLogOnce() throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = DiagnosticsLog(echoToStderr: false)
+        let keys = ADBKeyStore(fileURL: directory.appendingPathComponent("adbkey"), log: log)
+
+        let fingerprint = try keys.fingerprint()
+
+        // The key was made now, and the log says so with the fingerprint the phone will show.
+        let made = log.snapshot().filter { $0.message.contains("Made a new debugging key") }
+        #expect(made.count == 1)
+        let entry = try #require(made.first)
+        #expect(entry.message.contains(fingerprint))
+        // Reading it again makes nothing: no second "made" line, or the phone would be meeting
+        // a new Mac on every launch.
+        _ = try ADBKeyStore(fileURL: keys.fileURL, log: log).fingerprint()
+        #expect(log.snapshot().filter { $0.message.contains("Made a new debugging key") }.count == 1)
+    }
+
+    @Test func anUnusableKeyFileBeingReplacedIsSaidInTheLog() throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = DiagnosticsLog(echoToStderr: false)
+        let keys = ADBKeyStore(fileURL: directory.appendingPathComponent("adbkey"), log: log)
+        try FileManager.default.createDirectory(at: keys.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("this is not a key".utf8).write(to: keys.fileURL)
+
+        _ = try keys.publicKeyLine()
+
+        // The one line that would explain a phone that asks every time: the key it was allowed
+        // to remember is gone, replaced by one it has never met.
+        #expect(log.snapshot().contains { $0.level == "warning" && $0.message.contains("couldn't be read, so a new key was made") })
     }
 
     @Test func onlyA2048BitModulusCanBeEncoded() {

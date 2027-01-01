@@ -1,6 +1,7 @@
 import AppKit
 import MTPKit
 import Observation
+import StitchKit
 import SupportKit
 import SwiftUI
 import TransferKit
@@ -1379,6 +1380,11 @@ struct ScreenCaptureSheet: View {
             } else {
                 Text(capture.sizeDescription)
             }
+            if let via = capture.via, let caption = via.caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             ForEach(capture.savedTo, id: \.absoluteString) { url in
                 Label("Saved to \(url.path)", systemImage: "checkmark.circle")
                     .lineLimit(1)
@@ -1491,6 +1497,35 @@ struct SettingsView: View {
                     Text(error).foregroundStyle(.red)
                 }
                 LabeledContent("Version", value: AppModel.version)
+            }
+
+            Section("Screenshots") {
+                Picker("Read the phone's screen with:", selection: Binding(
+                    get: { model.screenBackend },
+                    set: { model.screenBackend = $0 }
+                )) {
+                    ForEach(ScreenBackend.allCases, id: \.self) { backend in
+                        Text(backend.description).tag(backend)
+                    }
+                }
+                TextField(
+                    "Path to the adb command, when it isn't in the usual places",
+                    text: Binding(
+                        get: { model.adbPath },
+                        set: { model.adbPath = $0 }
+                    )
+                )
+                Text("MacCopy reads the screen itself, over the cable. The adb command that comes with Android's platform-tools can do it too, which suits a phone that keeps asking to be allowed; Automatic switches to it only when that happens.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if model.screenFallbackEngaged {
+                    Text("The adb command is doing the reading, because the phone kept asking to be allowed.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("Try MacCopy's own stack again") {
+                        model.retryBuiltinScreen()
+                    }
+                }
             }
         }
         .formStyle(.grouped)

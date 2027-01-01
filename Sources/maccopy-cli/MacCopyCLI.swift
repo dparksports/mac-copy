@@ -23,6 +23,8 @@ import TransferKit
 ///
 ///     --verbose              Show what's said to the phone, on standard error
 ///     --on-collision POLICY  keep (the default), overwrite, skip or skip-if-same
+///     --adb [PATH]          Read the screen with the adb command rather than MacCopy's own
+///                           stack; without a path it's looked up in the usual places
 @main
 struct MacCopyCLI {
     static func main() async {
@@ -173,7 +175,7 @@ struct MacCopyCLI {
         }
         if devices.contains(where: { $0.adbInterface != nil }) {
             print()
-            print("USB debugging is on, so the screen can be read from here: `maccopy screenshot`, or `maccopy capture-scroll` for a whole conversation.")
+            print("USB debugging is on, so the screen can be read from here: `maccopy screenshot`, or `maccopy capture-scroll` for a whole conversation. If the phone keeps asking to be allowed, `--adb` reads the screen through the adb command instead.")
         } else if let phone = devices.first(where: { $0.isUsablePhone || $0.isProbablyPhoneWithoutFileTransfer }) {
             print()
             print("For pictures of \(phone.name)'s screen from this Mac, switch on USB debugging on it: `maccopy screenshot` says how.")
@@ -336,11 +338,10 @@ struct MacCopyCLI {
 
     /// One picture of the phone's screen, as it is now.
     static func screenshot(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
-        try await withDebugSession(source: source, log: log) { session in
-            announceScreen(session)
+        try await withDebugScreen(arguments, source: source, log: log) { screen in
             let image: CapturedImage
             do {
-                image = try await ScrollCapture.screenshot(of: ADBScrollingScreen(session: session))
+                image = try await ScrollCapture.screenshot(of: screen)
             } catch let error as StitchError {
                 throw Failure(error.localizedDescription)
             }
@@ -356,11 +357,10 @@ struct MacCopyCLI {
         // The first Ctrl-C asks for the capture to stop and save what it has; a second stops it now.
         let interrupts = Interrupts()
         let progress = ProgressPrinter()
-        try await withDebugSession(source: source, log: log) { session in
-            announceScreen(session)
+        try await withDebugScreen(arguments, source: source, log: log) { screen in
             fputs("Swiping toward the start of what's on the screen. Leave the phone alone; Ctrl-C stops and saves what's captured.\n", stderr)
             let capture = try await ScrollCapture.run(
-                screen: ADBScrollingScreen(session: session),
+                screen: screen,
                 shouldStop: { interrupts.asked },
                 onProgress: { progress.show("  swiping  \($0.swipes) swipe\($0.swipes == 1 ? "" : "s")  \(String(format: "%.1f", $0.screens)) screen\($0.screens < 2 ? "" : "s")") }
             )
@@ -385,26 +385,39 @@ struct MacCopyCLI {
 
     // MARK: The phone's screen
 
-    /// Opens a session to the first phone on the USB bus that has USB debugging switched on,
-    /// or fails with what to do about it. A simulated phone shows a conversation.
-    static func connectScreen(source: Source, log: DiagnosticsLog) async throws -> ADBSession {
+    /// Opens the phone's screen — MacCopy's own stack, or the adb command as the arguments
+    /// say, or the adb command after a phone that keeps asking to be allowed — or fails with
+    /// what to do about it. A simulated phone shows a conversation.
+    static func connectScreen(_ arguments: Arguments, source: Source, log: DiagnosticsLog) async throws -> (opened: any OpenedScreen, via: OpenedVia) {
         if case .simulated = source {
             // One that remembers this Mac, on a key made for the occasion.
             let keys = ADBKeyStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("maccopy-demo-key-" + UUID().uuidString))
             let phone = SimulatedAdbd(display: SimulatedChatScreen(SimulatedConversation(scale: 2, bubbles: 40)), keys: keys)
-            return try await ADBSession.open(transport: phone.makeTransport(), keys: keys, log: log)
+            let session = try await ADBSession.open(transport: phone.makeTransport(), keys: keys, log: log)
+            return (ADBOpenedScreen(session: session), .builtIn)
         }
+        // First the Mac's own look at the bus, so the same things are said when there's no
+        // phone to read the screen of, whichever stack would have done the reading.
         let devices = try USBDevice.list()
-        guard let phone = ScreenAccess.phone(in: devices) else {
+        guard ScreenAccess.phone(in: devices) != nil else {
             if let blocker = ScreenAccess.blocker(in: devices) {
                 throw Failure(blocker.headline, advice: blocker.advice)
             }
             let diagnosis = ConnectionAdvisor.diagnose(devices: devices, link: nil)
             throw Failure(diagnosis.headline, issues: diagnosis.issues)
         }
+        // `--adb PATH`, or a bare `--adb`, reads the screen with the adb command; without it,
+        // MacCopy's own stack goes first and the adb command takes over if the phone keeps
+        // asking to be allowed — remembered in the defaults, where the app shares it.
+        let source = ScreenSource(
+            log: log,
+            backend: { arguments.option("adb") != nil || arguments.flag("adb") ? .adb : .automatic },
+            adbPath: { arguments.option("adb") },
+            memory: DefaultsScreenFallbackMemory()
+        )
         let sayWaiting = Once()
         do {
-            return try await ADBSession.open(device: phone, log: log) { stage in
+            return try await source.openScreen { stage in
                 guard stage == .waitingForAuthorization else { return }
                 sayWaiting {
                     fputs("Waiting for the phone to say whether this Mac may connect: look for \"Allow USB debugging?\" on its screen.\n", stderr)
@@ -412,23 +425,26 @@ struct MacCopyCLI {
             }
         } catch let error as ADBError {
             throw Failure(error)
+        } catch let blocked as ScreenAccessError {
+            throw Failure(blocked.headline, advice: blocked.advice)
         }
     }
 
-    static func withDebugSession(source: Source, log: DiagnosticsLog, _ body: (ADBSession) async throws -> Void) async throws {
-        let session = try await connectScreen(source: source, log: log)
+    static func withDebugScreen(_ arguments: Arguments, source: Source, log: DiagnosticsLog, _ body: (any ScrollingScreen) async throws -> Void) async throws {
+        let (opened, via) = try await connectScreen(arguments, source: source, log: log)
+        if let phone = opened.phoneDescription {
+            print("Phone: \(phone)")
+        }
+        if let caption = via.caption {
+            print(caption)
+        }
         do {
-            try await body(session)
+            try await body(opened.screen)
         } catch {
-            await session.close()
+            await opened.close()
             throw error
         }
-        await session.close()
-    }
-
-    private static func announceScreen(_ session: ADBSession) {
-        guard let device = session.device else { return }
-        print("Phone: \(device.name)")
+        await opened.close()
     }
 
     /// The files to write `count` pictures to. `--to FILE` names the file; with several
@@ -550,6 +566,11 @@ struct MacCopyCLI {
           --on-collision POLICY   keep (the default), overwrite, skip or skip-if-same
           --wait SECONDS          Keep asking while the phone is answering but sharing nothing,
                                   as when it's locked. It shares by itself once unlocked.
+          --adb [PATH]            Read the screen with the adb command instead of MacCopy's own
+                                  stack: `--adb /opt/homebrew/bin/adb`, or a bare `--adb` to
+                                  look in the usual places. Without it, MacCopy's own stack goes
+                                  first and the adb command takes over by itself if the phone
+                                  keeps asking to be allowed.
           --verbose               Show what's said to the phone, on standard error
 
         Examples:
@@ -565,13 +586,15 @@ struct MacCopyCLI {
 
         Screenshots need USB debugging switched on the phone, in Developer options, and the
         phone's one-time Allow for this Mac. Nothing in these two commands writes to the phone;
-        capture-scroll swipes the screen, down its middle, and nothing else.
+        capture-scroll swipes the screen, down its middle, and nothing else. A phone that keeps
+        asking to be allowed even with "Always allow" ticked is read with the adb command
+        instead: `--adb` asks for it by name, and without it MacCopy switches on its own.
         """)
     }
 
     // MARK: Helpers
 
-    static let version = "2027.01.01"
+    static let version = "2027.01.01.1"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }

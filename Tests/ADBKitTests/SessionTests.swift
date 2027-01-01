@@ -30,6 +30,8 @@ import Testing
         #expect(stages.stages == [.connecting])
         #expect(phone.tokensSent == 1)
         #expect(phone.publicKeys.isEmpty)
+        // The log says the phone remembered: the proof a phone persists the "Always allow" tap.
+        #expect(log.snapshot().contains { $0.message.contains("the phone remembered this Mac") })
         let ready = await session.isReady
         #expect(ready)
         await session.close()
@@ -47,6 +49,12 @@ import Testing
         #expect(phone.tokensSent == 2)
         #expect(phone.publicKeys.count == 1)
         #expect(phone.publicKeys.first?.hasSuffix(" MacCopy") == true)
+        // The log offers the key with the fingerprint the phone's box shows, and says the box
+        // was answered in the end.
+        let lines = log.snapshot()
+        let fingerprint = try keys.fingerprint()
+        #expect(lines.contains { $0.message.contains("Offered this Mac's key") && $0.message.contains(fingerprint) })
+        #expect(lines.contains { $0.message.contains("Allow box was answered") })
         await session.close()
     }
 

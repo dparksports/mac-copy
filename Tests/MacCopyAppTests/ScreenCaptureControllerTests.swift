@@ -18,17 +18,18 @@ import StitchKit
     /// over USB, and the cable keeps the phone alive for as long as it's open.
     private func controller(showing screen: SimulatedChatScreen) -> ScreenCaptureController {
         let keyFile = folder.appendingPathComponent("adbkey")
-        let opening: ScreenCaptureController.Opening = { _ in
+        let source = ScreenSource(log: log, memory: HeadMemory(), builtin: { _, _ in
             let keys = ADBKeyStore(fileURL: keyFile)
             let phone = SimulatedAdbd(display: screen, keys: keys)
-            return try await ADBSession.open(transport: phone.makeTransport(), keys: keys)
-        }
-        return ScreenCaptureController(opening: opening, log: log)
+            let session = try await ADBSession.open(transport: phone.makeTransport(), keys: keys)
+            return ADBOpenedScreen(session: session)
+        })
+        return ScreenCaptureController(source: source, log: log)
     }
 
     /// A controller whose phone can't be reached, failing with `error`.
     private func controller(failing error: ADBError) -> ScreenCaptureController {
-        ScreenCaptureController(opening: { _ in throw error }, log: log)
+        ScreenCaptureController(source: ScreenSource(log: log, memory: HeadMemory(), builtin: { _, _ in throw error }), log: log)
     }
 
     @Test func aScreenshotEndsUpAsAPictureToSave() async {
@@ -44,6 +45,7 @@ import StitchKit
         #expect(controller.sizeDescription == "240 × 520")
         #expect(controller.preview != nil)
         #expect(controller.savedTo.isEmpty)
+        #expect(controller.via == .builtIn)
     }
 
     @Test func aScrollingCaptureRunsBackToTheStartAndStopsByItself() async {
@@ -121,6 +123,46 @@ import StitchKit
         #expect(!controller.hasPicture)
     }
 
+    @Test func aPhoneThatKeepsAskingIsReadWithTheAdbCommandAfterTwoTries() async {
+        // The built-in stack is turned away twice — the phone keeps showing its Allow box and
+        // never remembers the answer — and the third capture goes to the adb command, which
+        // here answers with the same simulated phone.
+        let screen = SimulatedChatScreen()
+        let memory = HeadMemory()
+        let asks = Tally()
+        let source = ScreenSource(
+            log: log,
+            memory: memory,
+            builtin: { _, _ in
+                _ = asks.next()
+                throw ADBError.authorizationPending
+            },
+            adb: { _, _, _ in
+                let phone = SimulatedAdbd(display: screen, keys: ADBKeyStore(fileURL: folder.appendingPathComponent("adbkey")))
+                let session = try await ADBSession.open(transport: phone.makeTransport(), keys: ADBKeyStore(fileURL: folder.appendingPathComponent("adbkey")))
+                return ADBOpenedScreen(session: session)
+            }
+        )
+        let controller = ScreenCaptureController(source: source, log: log)
+
+        await controller.takeScreenshot()
+        #expect(controller.phase == .failed && asks.value == 1 && !memory.engaged)
+
+        await controller.takeScreenshot()
+        // Two asks in a row: enough to say the phone isn't going to remember, so the adb
+        // command is remembered as the way to read it.
+        #expect(controller.phase == .failed && asks.value == 2)
+        #expect(memory.engaged)
+        #expect(log.snapshot().contains { $0.message.contains("keeps asking to be allowed") })
+
+        await controller.takeScreenshot()
+        #expect(controller.phase == .done)
+        #expect(controller.via == .adb(fellBack: true))
+        #expect(controller.via?.caption != nil)
+        // The built-in stack wasn't asked a third time.
+        #expect(asks.value == 2)
+    }
+
     @Test func savingWritesThePictureUnderTheNameChosen() async throws {
         let controller = controller(showing: SimulatedChatScreen())
         await controller.takeScreenshot()
@@ -135,3 +177,48 @@ import StitchKit
     }
 }
 
+/// A fallback state kept in the test's head, where nothing outlives the test and the user's
+/// real defaults are never touched.
+private final class HeadMemory: ScreenFallbackMemory, @unchecked Sendable {
+    private let lock = NSLock()
+    private var state = false
+
+    var engaged: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return state
+    }
+
+    func engage() {
+        lock.lock()
+        state = true
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        state = false
+        lock.unlock()
+    }
+}
+
+/// A count kept across whatever thread asks, for a scripted opening that needs to know how
+/// many times it has run.
+private final class Tally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    @discardableResult
+    func next() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+        return count
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}

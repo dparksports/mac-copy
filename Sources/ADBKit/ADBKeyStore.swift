@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import MTPKit
 import Security
 
 /// This Mac's RSA key for the phone, kept the way adb keeps its own: as a file only this user
@@ -11,9 +13,14 @@ import Security
 /// tool, which shares the key.
 public struct ADBKeyStore: Sendable {
     public let fileURL: URL
+    /// Told when a key is made or a useless one replaced, so the diagnostics log shows what
+    /// the phone was offered. Optional because the key store is shared with tests, which stay
+    /// quiet.
+    private let log: DiagnosticsLog?
 
-    public init(fileURL: URL) {
+    public init(fileURL: URL, log: DiagnosticsLog? = nil) {
         self.fileURL = fileURL
+        self.log = log
     }
 
     /// The key at ~/Library/Application Support/MacCopy/adbkey, made the first time it's needed.
@@ -29,6 +36,22 @@ public struct ADBKeyStore: Sendable {
     /// The public key as adb writes it: base64 of Android's binary layout, a space, and a name.
     public func publicKeyLine() throws -> String {
         try androidPublicKey().base64EncodedString() + " " + Self.name
+    }
+
+    /// The fingerprint the phone's "Allow USB debugging?" box shows for this key: MD5 of
+    /// Android's binary layout of the public key, as uppercase hex pairs joined with colons.
+    /// The log and the phone's screen can be compared side by side: the same fingerprint on
+    /// two attempts means the phone was offered the same key both times, so a phone that still
+    /// asks has forgotten what it was allowed to remember.
+    public func fingerprint() throws -> String {
+        Self.fingerprint(of: try androidPublicKey())
+    }
+
+    /// Same fingerprint, for a public key already in Android's layout.
+    static func fingerprint(of androidPublicKey: Data) -> String {
+        Insecure.MD5.hash(data: androidPublicKey)
+            .map { String(format: "%02X", $0) }
+            .joined(separator: ":")
     }
 
     /// Signs `token` the way adbd checks it: RSA PKCS#1 v1.5 over the SHA-1 of the token. The
@@ -56,8 +79,10 @@ public struct ADBKeyStore: Sendable {
             let der = try Data(contentsOf: fileURL)
             if let key = Self.importPrivateKey(der) { return key }
             // Present but useless: nothing can ever use it, so it's replaced. The phone asks
-            // again, which beats failing every time.
+            // again, which beats failing every time. Said out loud, because a key that keeps
+            // being replaced looks from the phone's side like a Mac it has never met.
             try? FileManager.default.removeItem(at: fileURL)
+            log?.warning("adb", "The debugging key file couldn't be read, so a new key was made; the phone will ask to be allowed again")
         }
         return try makePrivateKey()
     }
@@ -107,6 +132,9 @@ public struct ADBKeyStore: Sendable {
         }
         do {
             _ = try FileManager.default.moveItem(at: temporary, to: fileURL)
+            if let fingerprint = try? fingerprint() {
+                log?.info("adb", "Made a new debugging key for this Mac; the phone will ask to be allowed once (fingerprint \(fingerprint))")
+            }
             return key
         } catch {
             try? FileManager.default.removeItem(at: temporary)

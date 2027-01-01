@@ -2,15 +2,17 @@ import Foundation
 
 /// The two things MacCopy ever asks the phone's debug service to run, as cases rather than
 /// strings. Nothing a caller could say reaches the phone as text: both commands are spelled
-/// out here in full, and a swipe is made only of whole numbers.
-enum ADBService: Equatable {
+/// out here in full, and a swipe is made only of whole numbers. Public because the adb
+/// command in StitchKit sends the same two commands, and this is the one place they're
+/// spelled out.
+public enum ADBService: Equatable {
     /// The screen, as a PNG on standard output.
     case screencap
     /// One finger drag across the screen. `millis` is how long the finger takes.
     case swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int)
 
     /// What goes after "exec:" on the wire.
-    var name: String {
+    public var name: String {
         switch self {
         case .screencap:
             return "exec:screencap -p"
@@ -23,7 +25,7 @@ enum ADBService: Equatable {
     }
 
     /// What the diagnostics log calls it.
-    var description: String {
+    public var description: String {
         switch self {
         case .screencap: return "screencap"
         case .swipe: return "swipe"

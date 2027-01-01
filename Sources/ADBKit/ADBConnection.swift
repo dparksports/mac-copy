@@ -62,7 +62,9 @@ final class ADBConnection: @unchecked Sendable {
                 switch packet.command {
                 case .connect:
                     maxPayload = min(ADBPacket.maxPayload, max(4096, packet.arg1))
-                    log.info("adb", "Connected; the phone takes messages up to \(maxPayload) bytes")
+                    log.info("adb", challenges == 1
+                        ? "Connected; the phone remembered this Mac and answered the signature alone (messages up to \(maxPayload) bytes)"
+                        : "Connected after the phone's Allow box was answered (messages up to \(maxPayload) bytes)")
                     return
                 case .auth:
                     guard packet.arg0 == ADBPacket.AuthType.token.rawValue else {
@@ -75,11 +77,15 @@ final class ADBConnection: @unchecked Sendable {
                     if challenges % 2 == 1 {
                         let signature = try keys.sign(packet.payload)
                         try framing.send(ADBPacket(command: .auth, arg0: ADBPacket.AuthType.signature.rawValue, payload: signature))
+                        log.debug("adb", "Answered AUTH challenge \(challenges) with this Mac's signature")
                     } else {
                         let line = try keys.publicKeyLine()
                         try framing.send(ADBPacket(command: .auth, arg0: ADBPacket.AuthType.publicKey.rawValue, payload: Data((line + "\0").utf8)))
                         asked = true
                         progress(.waitingForAuthorization)
+                        if let fingerprint = try? keys.fingerprint() {
+                            log.info("adb", "Offered this Mac's key (fingerprint \(fingerprint)); the phone is showing the \"Allow USB debugging?\" box")
+                        }
                     }
                 case .close:
                     throw ADBError.authorizationRefused
@@ -139,6 +145,7 @@ final class ADBConnection: @unchecked Sendable {
             case .auth:
                 // The phone asks again mid-session only after it has forgotten this Mac, and
                 // only a new connection answers that.
+                log.info("adb", "The phone asked for authorization again mid-session; it has forgotten this Mac")
                 throw ADBError.authorizationPending
             case .connect, .open:
                 throw ADBError.malformedResponse("unexpected \(packet.command) on an open stream")

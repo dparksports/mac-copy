@@ -4,6 +4,7 @@ import Observation
 import ServiceManagement
 
 import MTPKit
+import StitchKit
 import SupportKit
 import TransferKit
 
@@ -173,6 +174,44 @@ public final class AppModel {
             defaults.set(autoStandDownPhotoImporter, forKey: "autoStandDownPhotoImporter")
         }
     }
+
+    // MARK: Screenshots
+
+    /// How the phone's screen is read: MacCopy's own stack, the adb command, or MacCopy's own
+    /// stack with the adb command for a phone that keeps asking to be allowed. Kept in the
+    /// defaults, like the rest.
+    public var screenBackend = ScreenBackend.automatic {
+        didSet {
+            guard screenBackend != oldValue else { return }
+            defaults.set(screenBackend.rawValue, forKey: "screenBackend")
+            // A choice made here is a fresh start for the built-in stack, whatever the choice:
+            // the phone may have been sorted out since it made the fallback necessary.
+            screenFallback.clear()
+            screenFallbackEngaged = false
+        }
+    }
+    /// Where the adb command is, when it isn't in one of the usual places. Empty looks in the
+    /// usual places. Kept in the defaults.
+    public var adbPath = "" {
+        didSet {
+            guard adbPath != oldValue else { return }
+            defaults.set(adbPath, forKey: "adbPath")
+        }
+    }
+    /// Whether the adb command is doing the reading because a phone kept asking to be allowed
+    /// and never remembered the answer. Mirrored from the fallback state, so the settings can
+    /// say what's in force; what the command-line tool found out is picked up at the next
+    /// launch.
+    public private(set) var screenFallbackEngaged = false
+    /// The fallback state itself, shared with the command-line tool through the defaults.
+    let screenFallback: DefaultsScreenFallbackMemory
+
+    /// Gives MacCopy's own stack another chance with this phone: the next capture opens it,
+    /// rather than going straight to the adb command.
+    public func retryBuiltinScreen() {
+        screenFallback.clear()
+        screenFallbackEngaged = false
+    }
     /// The importer MacCopy last asked to stand down, named for the person: shown under
     /// Settings, and read by tests. Nil until an ask has happened this launch.
     public private(set) var lastStoodDownImporter: String?
@@ -300,7 +339,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2027.01.01"
+            return "2027.01.01.1"
         }
         return number
     }()
@@ -318,11 +357,31 @@ public final class AppModel {
         self.log = log
         self.photoIndexStore = photoIndexStore
         self.defaults = defaults
-        self.screenCapture = screenCapture ?? ScreenCaptureController(log: log)
+        // The fallback state and the settings the screen source reads both live in the
+        // defaults, so the app, its settings window and the command-line tool all see one
+        // answer without anyone holding a pointer to anyone else.
+        let fallback = DefaultsScreenFallbackMemory(defaults: defaults)
+        self.screenFallback = fallback
+        self.screenCapture = screenCapture ?? ScreenCaptureController(source: ScreenSource(
+            log: log,
+            backend: { ScreenBackend(rawValue: defaults.string(forKey: "screenBackend") ?? "") ?? .automatic },
+            adbPath: {
+                let path = defaults.string(forKey: "adbPath") ?? ""
+                return path.isEmpty ? nil : path
+            },
+            memory: fallback
+        ), log: log)
         self.queue = TransferQueue(log: log)
         self.connector = PhoneConnector(monitor: monitor, opening: opening, log: log)
         browseMode = BrowseMode(rawValue: defaults.string(forKey: "browseMode") ?? "") ?? .simple
         autoStandDownPhotoImporter = (defaults.object(forKey: "autoStandDownPhotoImporter") as? Bool) ?? true
+        screenBackend = ScreenBackend(rawValue: defaults.string(forKey: "screenBackend") ?? "") ?? .automatic
+        adbPath = defaults.string(forKey: "adbPath") ?? ""
+        screenFallbackEngaged = fallback.engaged
+        // The settings stay in step with what a capture finds out, whichever tool found it.
+        fallback.observe { engaged in
+            Task { @MainActor [weak self] in self?.screenFallbackEngaged = engaged }
+        }
     }
 
     public func setLoginItem(_ wanted: Bool) {
