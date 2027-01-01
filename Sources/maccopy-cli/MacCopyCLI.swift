@@ -1,15 +1,20 @@
 import Foundation
 
+import ADBKit
 import MTPKit
+import StitchKit
 import SupportKit
 import TransferKit
 
-/// The command-line face of MacCopy: what's on the bus, what's on the phone, and moving files.
+/// The command-line face of MacCopy: what's on the bus, what's on the phone, moving files, and
+/// pictures of the phone's screen.
 ///
 ///     maccopy scan                       What's on the USB bus, and what to do about it
 ///     maccopy list [path]                What's in a folder on the phone; the top level by default
 ///     maccopy pull <path>... [--to DIR]  Copy files or folders from the phone to this Mac
 ///     maccopy push <file>... <folder>    Copy files or folders onto the phone
+///     maccopy screenshot [--to FILE]     A picture of the phone's screen, as it is now
+///     maccopy capture-scroll [--to F]    The whole of what's on the screen, back to its start
 ///     maccopy diagnostics [--output F]   A report to send when something isn't working
 ///     maccopy demo <command>             The same commands against a simulated phone
 ///     maccopy help
@@ -30,6 +35,8 @@ struct MacCopyCLI {
             case "pull": try await pull(arguments, source: .attached, log: log)
             case "push": try await push(arguments, source: .attached, log: log)
             case "rm": try await rm(arguments, source: .attached, log: log)
+            case "screenshot": try await screenshot(arguments, log: log)
+            case "capture-scroll": try await captureScroll(arguments, log: log)
             case "diagnostics": try await diagnostics(arguments, log: log)
             case "demo": try await demo(arguments, log: log)
             case "help", "--help", "-h", "": usage()
@@ -50,10 +57,17 @@ struct MacCopyCLI {
     struct Failure: Error {
         var headline: String
         var issues: [ConnectionIssue]
+        var advice: ADBAdvice?
 
-        init(_ headline: String, issues: [ConnectionIssue] = []) {
+        init(_ headline: String, issues: [ConnectionIssue] = [], advice: ADBAdvice? = nil) {
             self.headline = headline
             self.issues = issues
+            self.advice = advice
+        }
+
+        /// A failure of the phone's debug interface, which comes with its own explanation.
+        init(_ error: ADBError) {
+            self.init(error.errorDescription ?? "The phone's debug service failed.", advice: error.advice)
         }
 
         var description: String {
@@ -62,9 +76,13 @@ struct MacCopyCLI {
                 lines.append("")
                 lines.append("\(issue.title).")
                 lines.append("  \(issue.explanation)")
-                for (index, step) in issue.steps.enumerated() {
-                    lines.append("  \(index + 1). \(step)")
-                }
+                lines.append(contentsOf: issue.steps.enumerated().map { "  \($0.offset + 1). \($0.element)" })
+            }
+            if let advice {
+                lines.append("")
+                lines.append("\(advice.title).")
+                lines.append("  \(advice.explanation)")
+                lines.append(contentsOf: advice.steps.enumerated().map { "  \($0.offset + 1). \($0.element)" })
             }
             return lines.joined(separator: "\n") + "\n"
         }
@@ -152,6 +170,13 @@ struct MacCopyCLI {
         if devices.contains(where: \.isUsablePhone) {
             print()
             print("Ready. Try `maccopy list`.")
+        }
+        if devices.contains(where: { $0.adbInterface != nil }) {
+            print()
+            print("USB debugging is on, so the screen can be read from here: `maccopy screenshot`, or `maccopy capture-scroll` for a whole conversation.")
+        } else if let phone = devices.first(where: { $0.isUsablePhone || $0.isProbablyPhoneWithoutFileTransfer }) {
+            print()
+            print("For pictures of \(phone.name)'s screen from this Mac, switch on USB debugging on it: `maccopy screenshot` says how.")
         }
     }
 
@@ -307,6 +332,145 @@ struct MacCopyCLI {
         }
     }
 
+    // MARK: screenshot
+
+    /// One picture of the phone's screen, as it is now.
+    static func screenshot(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
+        try await withDebugSession(source: source, log: log) { session in
+            announceScreen(session)
+            let image: CapturedImage
+            do {
+                image = try await ScrollCapture.screenshot(of: ADBScrollingScreen(session: session))
+            } catch let error as StitchError {
+                throw Failure(error.localizedDescription)
+            }
+            let url = try destinations(for: 1, kind: "Screenshot", arguments: arguments)[0]
+            try image.png.write(to: url, options: .atomic)
+            print("Wrote \(shown(url))  \(image.width) × \(image.height)")
+        }
+    }
+
+    /// The whole of what's on the phone's screen, from the newest to the start of it, by
+    /// swiping until the screen has nothing older to show.
+    static func captureScroll(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
+        // The first Ctrl-C asks for the capture to stop and save what it has; a second stops it now.
+        let interrupts = Interrupts()
+        let progress = ProgressPrinter()
+        try await withDebugSession(source: source, log: log) { session in
+            announceScreen(session)
+            fputs("Swiping toward the start of what's on the screen. Leave the phone alone; Ctrl-C stops and saves what's captured.\n", stderr)
+            let capture = try await ScrollCapture.run(
+                screen: ADBScrollingScreen(session: session),
+                shouldStop: { interrupts.asked },
+                onProgress: { progress.show("  swiping  \($0.swipes) swipe\($0.swipes == 1 ? "" : "s")  \(String(format: "%.1f", $0.screens)) screen\($0.screens < 2 ? "" : "s")") }
+            )
+            progress.clear()
+            let urls = try destinations(for: capture.images.count, kind: "Scrolling capture", arguments: arguments)
+            for (image, url) in zip(capture.images, urls) {
+                try image.png.write(to: url, options: .atomic)
+            }
+            if urls.count == 1 {
+                print("Wrote \(shown(urls[0]))  \(capture.images[0].width) × \(capture.images[0].height)\(interrupts.asked ? ", stopped early" : "")")
+            } else {
+                print("Wrote \(urls.count) parts, oldest first:")
+                for (image, url) in zip(capture.images, urls) {
+                    print("  \(shown(url))  \(image.width) × \(image.height)")
+                }
+            }
+            if let ending = capture.ending {
+                throw Failure("\(ending.message) What was captured up to then is in the file above.")
+            }
+        }
+    }
+
+    // MARK: The phone's screen
+
+    /// Opens a session to the first phone on the USB bus that has USB debugging switched on,
+    /// or fails with what to do about it. A simulated phone shows a conversation.
+    static func connectScreen(source: Source, log: DiagnosticsLog) async throws -> ADBSession {
+        if case .simulated = source {
+            // One that remembers this Mac, on a key made for the occasion.
+            let keys = ADBKeyStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("maccopy-demo-key-" + UUID().uuidString))
+            let phone = SimulatedAdbd(display: SimulatedChatScreen(SimulatedConversation(scale: 2, bubbles: 40)), keys: keys)
+            return try await ADBSession.open(transport: phone.makeTransport(), keys: keys, log: log)
+        }
+        let devices = try USBDevice.list()
+        guard let phone = ScreenAccess.phone(in: devices) else {
+            if let blocker = ScreenAccess.blocker(in: devices) {
+                throw Failure(blocker.headline, advice: blocker.advice)
+            }
+            let diagnosis = ConnectionAdvisor.diagnose(devices: devices, link: nil)
+            throw Failure(diagnosis.headline, issues: diagnosis.issues)
+        }
+        let sayWaiting = Once()
+        do {
+            return try await ADBSession.open(device: phone, log: log) { stage in
+                guard stage == .waitingForAuthorization else { return }
+                sayWaiting {
+                    fputs("Waiting for the phone to say whether this Mac may connect: look for \"Allow USB debugging?\" on its screen.\n", stderr)
+                }
+            }
+        } catch let error as ADBError {
+            throw Failure(error)
+        }
+    }
+
+    static func withDebugSession(source: Source, log: DiagnosticsLog, _ body: (ADBSession) async throws -> Void) async throws {
+        let session = try await connectScreen(source: source, log: log)
+        do {
+            try await body(session)
+        } catch {
+            await session.close()
+            throw error
+        }
+        await session.close()
+    }
+
+    private static func announceScreen(_ session: ADBSession) {
+        guard let device = session.device else { return }
+        print("Phone: \(device.name)")
+    }
+
+    /// The files to write `count` pictures to. `--to FILE` names the file; with several
+    /// pictures each says which it is. `--to DIR`, a folder that's there, has them named in
+    /// it. Without `--to` they're named after what they are and when, in `directory`.
+    /// Nothing is written over: a name that's taken gets a number, as Finder does.
+    static func destinations(
+        for count: Int,
+        kind: String,
+        arguments: Arguments,
+        in directory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
+        at time: Date = Date(),
+        isTaken: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) throws -> [URL] {
+        var directory = directory.standardizedFileURL
+        var chosen = directory.appendingPathComponent(CaptureFiles.defaultName(kind: kind, at: time))
+        if let to = arguments.option("to") {
+            let url = URL(fileURLWithPath: to)
+            var isFolder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
+                directory = url.standardizedFileURL
+                chosen = directory.appendingPathComponent(CaptureFiles.defaultName(kind: kind, at: time))
+            } else if to.hasSuffix("/") {
+                throw Failure("There's no folder at \"\(to)\" to save into.")
+            } else {
+                directory = url.deletingLastPathComponent().standardizedFileURL
+                chosen = url
+            }
+        }
+        let names = CaptureFiles.partNames(count: count, as: chosen)
+        return names.map { name in
+            let url = directory.appendingPathComponent(name)
+            return isTaken(url) ? url.numberedDuplicate(isTaken: isTaken) : url
+        }
+    }
+
+    /// A file's path as the person would type it: relative to here when it's under here.
+    private static func shown(_ url: URL) -> String {
+        let here = FileManager.default.currentDirectoryPath
+        return url.path == here || !url.path.hasPrefix(here + "/") ? url.path : "." + url.path.dropFirst(here.count)
+    }
+
     // MARK: diagnostics
 
     static func diagnostics(_ arguments: Arguments, log: DiagnosticsLog) async throws {
@@ -330,14 +494,24 @@ struct MacCopyCLI {
             options: arguments.options,
             flags: arguments.flags
         )
-        guard ["list", "pull", "push"].contains(rest.command) else {
-            throw Failure("Usage: `maccopy demo list [path]`, `demo pull <path> --to DIR` or `demo push <file> <folder>`.")
+        guard ["list", "pull", "push", "screenshot", "capture-scroll"].contains(rest.command) else {
+            throw Failure("Usage: `maccopy demo list [path]`, `demo pull <path> --to DIR`, `demo push <file> <folder>`, `demo screenshot` or `demo capture-scroll`.")
         }
-        print("Using a simulated Android phone with sample photos on it.")
-        print()
+        switch rest.command {
+        case "screenshot", "capture-scroll":
+            print("Using a simulated Android phone showing a conversation.")
+            print()
+        case "list", "pull", "push":
+            print("Using a simulated Android phone with sample photos on it.")
+            print()
+        default:
+            break
+        }
         switch rest.command {
         case "list": try await list(rest, source: .simulated, log: log)
         case "pull": try await pull(rest, source: .simulated, log: log)
+        case "screenshot": try await screenshot(rest, source: .simulated, log: log)
+        case "capture-scroll": try await captureScroll(rest, source: .simulated, log: log)
         default: try await push(rest, source: .simulated, log: log)
         }
     }
@@ -346,7 +520,7 @@ struct MacCopyCLI {
 
     static func usage() {
         print("""
-        maccopy — move photos and files between an Android phone and this Mac
+        maccopy — move photos and files between an Android phone and this Mac, and picture its screen
 
         Usage: maccopy <command> [arguments]
 
@@ -358,8 +532,13 @@ struct MacCopyCLI {
                                       The folder is made if the phone doesn't have it.
           rm <path>...                Remove files or folders from the phone. These two are the
                                       only commands that write to the phone.
+          screenshot [--to FILE]     A picture of the phone's screen, as it is now
+          capture-scroll [--to FILE] The whole of what's on the screen, back to its start: a
+                                      conversation, a page, a document. Swipes to get there, and
+                                      stops at once if anything else comes up on the screen.
           diagnostics [--output FILE] A report to send when something isn't working
-          demo list|pull|push          The same, against a simulated phone with sample photos
+          demo list|pull|push|screenshot|capture-scroll
+                                      The same, against a simulated phone
           help                        This
 
         Options:
@@ -367,6 +546,7 @@ struct MacCopyCLI {
           --storage NAME          Which of the phone's storages to read, by name ("SD card")
                                   or number from 1. The first one unless said.
           --to DIR                Where pulled files go; the current folder by default
+          --to FILE               Where a screenshot goes; named after the time, here, by default
           --on-collision POLICY   keep (the default), overwrite, skip or skip-if-same
           --wait SECONDS          Keep asking while the phone is answering but sharing nothing,
                                   as when it's locked. It shares by itself once unlocked.
@@ -380,12 +560,18 @@ struct MacCopyCLI {
           maccopy pull DCIM/Camera            Copy them into ./DCIM/Camera
           maccopy pull DCIM --to ~/Pictures   A whole folder, with everything inside it
           maccopy push holiday.mp4 DCIM/Camera   A file onto the phone
+          maccopy screenshot                     The screen as it is, into ./Screenshot <time>.png
+          maccopy capture-scroll --to chat.png    A whole conversation, into ./chat.png
+
+        Screenshots need USB debugging switched on the phone, in Developer options, and the
+        phone's one-time Allow for this Mac. Nothing in these two commands writes to the phone;
+        capture-scroll swipes the screen, down its middle, and nothing else.
         """)
     }
 
     // MARK: Helpers
 
-    static let version = "2026.12.12.2"
+    static let version = "2027.01.01"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }
@@ -618,6 +804,48 @@ struct Arguments {
     }
 }
 
+/// Something to say or do only the first time it comes up, from whatever thread that is.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func callAsFunction(_ body: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        body()
+    }
+}
+
+// MARK: - Interrupts
+
+/// Counts Ctrl-C. The first asks the capture to stop and save what it has; a second stops now.
+final class Interrupts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private let source: DispatchSourceSignal
+
+    init() {
+        signal(SIGINT, SIG_IGN)
+        source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global(qos: .userInitiated))
+        source.setEventHandler { [self] in
+            lock.lock()
+            count += 1
+            let again = count > 1
+            lock.unlock()
+            if again { exit(130) }
+        }
+        source.resume()
+    }
+
+    var asked: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return count > 0
+    }
+}
+
 // MARK: - Progress
 
 /// One line that keeps changing while a file copies, when standard output is a terminal.
@@ -626,12 +854,18 @@ final class ProgressPrinter {
     private var lastLength = 0
 
     func show(_ items: [QueueEntry]) {
-        guard enabled, let running = items.first(where: { $0.state.isRunning }),
+        guard let running = items.first(where: { $0.state.isRunning }),
               case .running(let progress, let bytes, let total) = running.state else { return }
         let of = total.map { " of " + ByteCountFormatter.string(fromByteCount: Int64(clamping: $0), countStyle: .file) } ?? ""
-        let line = "  copying \(running.name)  \(Int(progress * 100))%  \(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))\(of)"
+        show("  copying \(running.name)  \(Int(progress * 100))%  \(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))\(of)")
+    }
+
+    /// Replaces the line with `line`, padded over whatever was there.
+    func show(_ line: String) {
+        guard enabled else { return }
+        let padded = line.padding(toLength: max(line.count, lastLength), withPad: " ", startingAt: 0)
         lastLength = line.count
-        fputs("\r" + line, stdout)
+        fputs("\r" + padded, stdout)
     }
 
     func clear() {

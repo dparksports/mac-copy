@@ -1,0 +1,94 @@
+import Foundation
+import Testing
+@testable import ADBKit
+@testable import maccopy_cli
+
+/// What the screenshot commands call their files, and how they say what went wrong.
+@Suite struct ScreenshotNamingTests {
+    /// A moment to say the pictures were taken at.
+    private let when = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// How the commands spell that moment, the way macOS spells it.
+    private let moment: String = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        return formatter.string(from: Date(timeIntervalSince1970: 1_800_000_000))
+    }()
+
+    private func arguments(_ tokens: [String]) -> Arguments {
+        Arguments.parse(["screenshot"] + tokens)
+    }
+
+    /// The names `count` pictures get, in a folder of their own, where the names in `taken` are
+    /// already files.
+    private func names(_ count: Int, kind: String = "Screenshot", _ tokens: [String] = [], taken: Set<String> = []) throws -> [String] {
+        let folder = try temporaryDirectory()
+        return try MacCopyCLI.destinations(
+            for: count, kind: kind, arguments: arguments(tokens), in: folder, at: when,
+            isTaken: { taken.contains($0.lastPathComponent) }
+        ).map(\.lastPathComponent)
+    }
+
+    @Test func aScreenshotIsNamedAfterTheMomentItWasTaken() throws {
+        let given = try names(1)
+        #expect(given == ["Screenshot \(moment).png"])
+    }
+
+    @Test func toNamesTheFile() throws {
+        let folder = try temporaryDirectory()
+        let urls = try MacCopyCLI.destinations(
+            for: 1, kind: "Screenshot", arguments: arguments(["--to", folder.path + "/chat.jpg"]), in: folder, at: when, isTaken: { _ in false }
+        )
+        // It's a PNG whatever the name ends in.
+        #expect(urls.map(\.lastPathComponent) == ["chat.png"])
+    }
+
+    @Test func toAFolderHasThePictureNamedInIt() throws {
+        let folder = try temporaryDirectory()
+        let urls = try MacCopyCLI.destinations(
+            for: 1, kind: "Screenshot", arguments: arguments(["--to", folder.path]), in: URL(fileURLWithPath: "/"), at: when, isTaken: { _ in false }
+        )
+        #expect(urls.count == 1)
+        #expect(urls[0].deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL)
+        #expect(urls[0].lastPathComponent == "Screenshot \(moment).png")
+    }
+
+    @Test func aFolderThatIsntThereIsSaidSo() throws {
+        #expect(throws: MacCopyCLI.Failure.self) {
+            try names(1, ["--to", "/no/such/folder/"])
+        }
+    }
+
+    @Test func severalPartsEachSayWhichTheyAre() throws {
+        #expect(try names(3, kind: "Scrolling capture") == [
+            "Scrolling capture \(moment) (1 of 3).png",
+            "Scrolling capture \(moment) (2 of 3).png",
+            "Scrolling capture \(moment) (3 of 3).png",
+        ])
+    }
+
+    @Test func aTakenNameGetsANumberAsFinderGivesIt() throws {
+        #expect(try names(1, taken: ["Screenshot \(moment).png"]) == ["Screenshot \(moment) 2.png"])
+    }
+
+    @Test func aFailureFromTheDebugInterfaceComesWithWhatToDoAboutIt() {
+        let text = MacCopyCLI.Failure(ADBError.debuggingOff).description
+        #expect(text.hasPrefix("USB debugging is switched off on the phone."))
+        // The advice, with its steps, the way any other issue is shown.
+        #expect(text.contains("\n\nUSB debugging is off.\n  "))
+        #expect(text.contains("\n  1. Open Settings on the phone, then About phone."))
+    }
+
+    @Test func optionsMayBeWrittenWithAnEqualsSign() {
+        let parsed = arguments(["--to=chat.png"])
+        #expect(parsed.option("to") == "chat.png")
+        #expect(parsed.positional.isEmpty)
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("maccopy-cliTests-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+}

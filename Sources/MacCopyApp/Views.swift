@@ -80,6 +80,18 @@ struct MacCopyMain: App {
                 }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(!model.diagnosis.isReady)
+
+                Divider()
+
+                Button("Screenshot") {
+                    Task { await model.screenCapture.takeScreenshot() }
+                }
+                .disabled(model.screenCapture.isBusy)
+
+                Button("Scrolling Screenshot…") {
+                    Task { await model.screenCapture.captureScrollingScreen() }
+                }
+                .disabled(model.screenCapture.isBusy)
             }
 
             // Where Select All lives on the Mac. ⌘A itself is left to the system: whichever
@@ -199,6 +211,20 @@ struct AppWindow: View {
                 .disabled(!model.diagnosis.isReady)
                 .help("Read the current folder again (⌘R)")
 
+                Menu {
+                    Button("Screenshot") {
+                        Task { await model.screenCapture.takeScreenshot() }
+                    }
+                    .disabled(model.screenCapture.isBusy)
+                    Button("Scrolling Screenshot…") {
+                        Task { await model.screenCapture.captureScrollingScreen() }
+                    }
+                    .disabled(model.screenCapture.isBusy)
+                } label: {
+                    Label("Screenshot", systemImage: "camera.viewfinder")
+                }
+                .help("A picture of the phone's screen, or a whole conversation from end to start")
+
                 Button {
                     model.showingDiagnostics = true
                 } label: {
@@ -236,6 +262,10 @@ struct AppWindow: View {
             get: { model.showingDiagnostics },
             set: { model.showingDiagnostics = $0 }
         )) { DiagnosticsSheet(model: model) }
+        .sheet(isPresented: Binding(
+            get: { model.screenCapture.isPresented },
+            set: { if !$0 { model.screenCapture.dismiss() } }
+        )) { ScreenCaptureSheet(capture: model.screenCapture) }
         .sheet(item: Binding(
             get: { model.choosingFolderFor },
             set: { if $0 == nil { model.cancelFolderPicker() } }
@@ -1275,6 +1305,144 @@ struct DiagnosticsSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+    }
+}
+
+// MARK: - Screen capture
+
+/// A picture of the phone's screen being taken: what's happening, and what came of it.
+struct ScreenCaptureSheet: View {
+    var capture: ScreenCaptureController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(capture.isScrolling ? "Scrolling Screenshot" : "Screenshot", systemImage: capture.isScrolling ? "arrow.up.and.down.and.arrow.left.and.right" : "camera.viewfinder")
+                .font(.headline)
+
+            switch capture.phase {
+            case .idle, .opening, .waitingForAuthorization, .photographing:
+                connecting
+            case .scrolling:
+                scrolling
+            case .done:
+                done
+            case .failed:
+                failed
+            }
+
+            HStack {
+                Spacer()
+                buttons
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+
+    private var connecting: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(capture.phase == .waitingForAuthorization
+                     ? "Check the phone: look for \"Allow USB debugging?\" and tap Allow. Tick \"Always allow from this computer\" and this is the last time it asks."
+                     : "Reading the phone's screen…")
+            }
+            Text("The screen is read over Android's USB debugging, with the cable already attached. Nothing is put on the phone.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var scrolling: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            preview
+            Text(capture.isStopping
+                 ? "Stopping. What's been captured so far is kept."
+                 : "Swiping back toward the start of what's on the screen. Leave the phone alone: it stops by itself when there's nothing older to show, and at once if anything else comes up on the screen.")
+                .foregroundStyle(.secondary)
+            Text("\(capture.swipes) swipe\(capture.swipes == 1 ? "" : "s") · \(capture.screens.formatted(.number.precision(.fractionLength(1)))) screen\(capture.screens < 2 ? "" : "s")")
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var done: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            preview
+            if capture.wasStopped {
+                Label("Stopped with \(capture.sizeDescription). The start of what was on the screen may not be reached.", systemImage: "stop.circle")
+            } else if let ending = capture.ending {
+                Text(ending.message)
+                Label("What was captured up to then is here: \(capture.sizeDescription).", systemImage: "exclamationmark.triangle")
+            } else if capture.isScrolling {
+                Text("The whole of what was on the screen, \(capture.sizeDescription), oldest at the top.")
+            } else {
+                Text(capture.sizeDescription)
+            }
+            ForEach(capture.savedTo, id: \.absoluteString) { url in
+                Label("Saved to \(url.path)", systemImage: "checkmark.circle")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if let failure = capture.failure {
+                Label(failure.message, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var failed: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(capture.failure?.message ?? "Something went wrong.")
+            if let advice = capture.failure?.advice {
+                Label(advice.title, systemImage: advice.systemImage)
+                    .font(.headline)
+                    .padding(.top, 4)
+                Text(advice.explanation)
+                    .foregroundStyle(.secondary)
+                ForEach(Array(advice.steps.enumerated()), id: \.offset) { index, step in
+                    Text("\(index + 1). \(step)")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The picture so far, as much of it as there is, always whole.
+    @ViewBuilder
+    private var preview: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color(nsColor: .underPageBackgroundColor))
+            if let image = capture.preview {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .padding(8)
+            }
+        }
+        .frame(height: 320)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        switch capture.phase {
+        case .idle, .opening, .waitingForAuthorization, .photographing:
+            Button("Cancel") { capture.dismiss() }
+                .keyboardShortcut(.cancelAction)
+        case .scrolling:
+            Button("Stop and Keep What's Captured") { capture.stop() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(capture.isStopping)
+        case .done:
+            Button("Done") { capture.dismiss() }
+            Button("Save…") { capture.saveViaPanel() }
+                .keyboardShortcut(.defaultAction)
+        case .failed:
+            Button("Done") { capture.dismiss() }
+                .keyboardShortcut(.defaultAction)
+        }
     }
 }
 

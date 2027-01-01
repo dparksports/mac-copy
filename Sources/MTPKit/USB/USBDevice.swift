@@ -101,6 +101,11 @@ public struct USBDevice: Sendable, Identifiable, Hashable {
         interfaces.first { $0.isMTP }
     }
 
+    /// The interface Android Debug Bridge speaks on, when the phone has USB debugging switched on.
+    public var adbInterface: USBInterface? {
+        interfaces.first { $0.isADB }
+    }
+
     /// Kernel driver holding the file-transfer interface, such as the one Image Capture uses.
     public var mtpInterfaceOwner: String? {
         guard let owner = mtpInterface?.exclusiveOwner, !owner.isEmpty else { return nil }

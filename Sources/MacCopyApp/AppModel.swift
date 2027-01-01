@@ -18,6 +18,8 @@ public final class AppModel {
     private let queue: TransferQueue
     private let photoIndexStore: PhotoIndexStore
     let log: DiagnosticsLog
+    /// Pictures of the phone's screen: one, or a whole conversation by swiping back to its start.
+    public let screenCapture: ScreenCaptureController
     private var connectorTask: Task<Void, Never>?
     private var queueTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
@@ -298,7 +300,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2026.12.30.1"
+            return "2027.01.01"
         }
         return number
     }()
@@ -310,11 +312,13 @@ public final class AppModel {
         opening: PhoneConnector.Opening = .iokit,
         photoIndexStore: PhotoIndexStore = .standard(),
         defaults: UserDefaults = .standard,
-        log: DiagnosticsLog = .shared
+        log: DiagnosticsLog = .shared,
+        screenCapture: ScreenCaptureController? = nil
     ) {
         self.log = log
         self.photoIndexStore = photoIndexStore
         self.defaults = defaults
+        self.screenCapture = screenCapture ?? ScreenCaptureController(log: log)
         self.queue = TransferQueue(log: log)
         self.connector = PhoneConnector(monitor: monitor, opening: opening, log: log)
         browseMode = BrowseMode(rawValue: defaults.string(forKey: "browseMode") ?? "") ?? .simple

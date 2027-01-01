@@ -183,22 +183,24 @@ def render_overview(dark: bool) -> str:
 
 
 def render_layers(dark: bool) -> str:
-    layers = [
-        ("SupportKit", "Plain-language help · Redacted diagnostics · Device quirks"),
-        ("TransferKit", "Resumable queue · Collision naming · Background sync"),
-        ("MTPKit", "Streaming MTP engine · Simulated phone for tests"),
-        ("CUSBTransport", "Direct C / IOKit USB · Zero-copy, low memory"),
+    def slab(x: int, y: int, width: int, name: str, desc: str) -> str:
+        return f"""  <rect class="card" x="{x}" y="{y}" width="{width}" height="72" rx="16"/>
+  <rect x="{x}" y="{y}" width="12" height="72" rx="6" fill="url(#ribbon)"/>
+  <text class="name" x="{x + 34}" y="{y + 32}">{name}</text>
+  <text class="sub" x="{x + 34}" y="{y + 56}">{desc}</text>"""
+
+    # Files on the left, the screen on the right; both ride the same cable.
+    slabs = [
+        slab(120, 228, 720, "SupportKit", "Plain-language help · Redacted diagnostics · Device quirks"),
+        slab(120, 318, 350, "TransferKit", "Resumable queue · Collision naming"),
+        slab(490, 318, 350, "StitchKit", "Scrolling screenshots · Stitching"),
+        slab(120, 404, 350, "MTPKit", "MTP engine · Simulated phone"),
+        slab(490, 404, 350, "ADBKit", "Debug service · Screencap · Swipe"),
+        slab(120, 490, 720, "CUSBTransport", "Direct C / IOKit USB · Zero-copy, low memory"),
     ]
-    slabs = []
-    for idx, (name, desc) in enumerate(layers):
-        y = 228 + idx * 86
-        slabs.append(f"""  <rect class="card" x="120" y="{y}" width="720" height="72" rx="16"/>
-  <rect x="120" y="{y}" width="12" height="72" rx="6" fill="url(#ribbon)"/>
-  <text class="name" x="154" y="{y + 32}">{name}</text>
-  <text class="sub" x="154" y="{y + 56}">{desc}</text>""")
 
     body = f"""  <text class="h1" x="44" y="64">Clean, modular layers</text>
-  <text class="h2" x="44" y="96">Each layer talks only to the one below · Simulated phone runs tests offline</text>
+  <text class="h2" x="44" y="96">Files and the screen share one cable · Simulated phones run tests offline</text>
 
   <!-- Top Front Ends -->
   <rect class="card" x="120" y="128" width="350" height="84" rx="18"/>
@@ -212,7 +214,7 @@ def render_layers(dark: bool) -> str:
   <text class="sub" x="518" y="194">Same engine in Terminal</text>
 
 {chr(10).join(slabs)}"""
-    return svg_wrap(960, 596, dark, body)
+    return svg_wrap(960, 606, dark, body)
 
 
 def render_help(dark: bool) -> str:

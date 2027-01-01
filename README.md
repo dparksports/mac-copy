@@ -47,6 +47,7 @@ Or remove the quarantine attribute from Terminal:
 - **Drag straight into Finder** — Drag selected photos onto any Finder folder or the desktop; copies run through the resumable **Transfers** popover queue.
 - **Drop files onto the window** — Drop files from your Mac into the browser to upload them to the phone.
 - **Import new photos in one pass (`⌘I`)** — Copies only the photos and videos your Mac hasn't seen before.
+- **Screenshots from the Mac** — Take a picture of the phone's screen as it is, or a **Scrolling Screenshot** of a whole conversation: MacCopy swipes back toward the first message by itself, watching for the end, and joins the screens into one tall image. Nothing is tapped on the phone. It needs **USB debugging** switched on once (Developer options) and the phone's one-time **Allow** for your Mac.
 - **Open at login & collision policies** — Configure download/upload naming rules, Apple photo-importer handling, and login-item startup in **Settings**.
 
 ## If it doesn't connect
@@ -62,12 +63,14 @@ When a phone won't connect, MacCopy diagnoses the blocker in plain language and 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Layers-dark.svg">
-  <img src="Docs/Layers-light.svg" alt="Modular architecture stack: MacCopy.app and maccopy CLI at the top, over SupportKit, TransferKit, MTPKit, and CUSBTransport.">
+  <img src="Docs/Layers-light.svg" alt="Modular architecture: MacCopy.app and maccopy CLI at the top, over SupportKit; then TransferKit over MTPKit beside StitchKit over ADBKit; all over CUSBTransport.">
 </picture>
 
 - **CUSBTransport** — Direct C / IOKit USB transport for low-overhead, low-memory I/O.
 - **MTPKit** — Streaming MTP engine, change events, per-model quirks, and a simulated Android phone for offline tests.
+- **ADBKit** — Android's debug protocol over the same cable: the one-time handshake with a key of its own, `screencap`, and the one fixed `input swipe` a scrolling screenshot uses, plus a simulated debug service for tests and `demo`.
 - **TransferKit** — Session connector, resumable queue, staged downloads, and collision policies.
+- **StitchKit** — Joins the screens of a scrolling capture by their content, leaving out what stays put (toolbars, a pinned date, floating buttons), in constant memory however long the conversation is.
 - **SupportKit** — Connection diagnostics, redacted report export, signed quirks table, and photo index.
 - **MacCopy.app & `maccopy`** — Native SwiftUI app and CLI built on those same layers.
 
@@ -81,8 +84,11 @@ When a phone won't connect, MacCopy diagnoses the blocker in plain language and 
     .build/release/maccopy list --storage "SD card"  # list SD card root
     .build/release/maccopy pull DCIM/Camera --to ~/Pictures
     .build/release/maccopy push holiday.mp4 DCIM/Camera
+    .build/release/maccopy screenshot               # the screen as it is, into ./Screenshot <time>.png
+    .build/release/maccopy capture-scroll --to chat.png   # a whole conversation, by swiping back to its start
     .build/release/maccopy diagnostics               # write redacted diagnostics report
     .build/release/maccopy demo list                 # run against simulated phone
+    .build/release/maccopy demo capture-scroll       # screenshots against a simulated phone too
 
 ## Build it yourself
 
@@ -96,9 +102,9 @@ Requires macOS 14+ and a **Swift 6** toolchain (`swift-tools-version: 6.0`):
 
 ## Status & Safety
 
-- **Hardware verification**: Verified end-to-end on a Samsung SM-A426U1 over USB; other Android models are exercised against the simulated MTP phone (`SimulatedPhone`), so keep a backup until you've checked your first copies.
-- **USB safety**: Only devices advertising a USB Still Image (PTP/MTP) interface are ever opened; keyboards, security keys, and other HID devices are never touched.
-- **Layout**: `Sources/` (`CUSBTransport`, `MTPKit`, `TransferKit`, `SupportKit`, `maccopy-cli`, `MacCopyApp`), `Tests/`, `Scripts/` (`ci.sh`, `make-app.sh`, `make-icon.swift`), `Docs/` (`generate.py` + light/dark SVGs), `Resources/` (`MacCopy.icns`).
+- **Hardware verification**: File transfer is verified end-to-end on a Samsung SM-A426U1 over USB. Screenshots and scrolling captures are exercised against the simulated debug service (`SimulatedAdbd`) and have **not yet** been checked on a physical phone — expect a first run to show what the simulation can't (vendor permission prompts, overscroll effects, fling speed). Other Android models are exercised against the simulated MTP phone (`SimulatedPhone`), so keep a backup until you've checked your first copies.
+- **USB safety**: For files, only devices advertising a USB Still Image (PTP/MTP) interface are ever opened; keyboards, security keys, and other HID devices are never touched. For screenshots, the debug (ADB) interface of a phone with USB debugging switched on is opened as well, and exactly two commands ever go to it: `screencap` to read the screen, and `input swipe` down the middle of the screen when you ask for a scrolling screenshot. Nothing is ever put on the phone this way, and the swiping stops the moment you say so or anything else comes up on the screen.
+- **Layout**: `Sources/` (`CUSBTransport`, `MTPKit`, `ADBKit`, `TransferKit`, `StitchKit`, `SupportKit`, `maccopy-cli`, `MacCopyApp`), `Tests/`, `Scripts/` (`ci.sh`, `make-app.sh`, `make-icon.swift`), `Docs/` (`generate.py` + light/dark SVGs), `Resources/` (`MacCopy.icns`).
 
 ---
 
