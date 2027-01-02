@@ -88,9 +88,18 @@ public final class SimulatedAdbd: @unchecked Sendable {
         if service == ADBService.screencap.name {
             return [display.screenPNG()]
         }
+        if Self.keyevent(in: service) != nil {
+            return []
+        }
         guard let swipe = Self.swipe(in: service) else { return nil }
         display.drag(x1: swipe.x1, y1: swipe.y1, x2: swipe.x2, y2: swipe.y2, millis: swipe.millis)
         return []
+    }
+
+    private static func keyevent(in service: String) -> Int? {
+        let words = service.split(separator: " ")
+        guard words.count == 3, words[0] == "exec:input", words[1] == "keyevent" else { return nil }
+        return Int(words[2])
     }
 
     /// The drag an `exec:input swipe x1 y1 x2 y2 millis` names.

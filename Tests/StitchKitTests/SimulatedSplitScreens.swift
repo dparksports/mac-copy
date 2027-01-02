@@ -279,7 +279,27 @@ final class HalfSheetHeaderFooterScreen: ScrollingScreen, @unchecked Sendable {
             if drag < 0 {
                 scrolledTarget = min(most, scrolledTarget - drag - (-drag) / 4)
             } else if drag > 0 {
-                scrolledTarget = max(0, scrolledTarget - drag - drag / 4)
+                // Pulling down when already at the top page closes Android's BottomSheetBehavior.
+                if scrolled == 0 && scrolledTarget == 0 {
+                    _closed = true
+                } else {
+                    scrolledTarget = max(0, scrolledTarget - drag - drag / 4)
+                }
+            }
+        }
+    }
+
+    func pressKey(_ code: Int) async throws -> Bool {
+        lock.withLock {
+            switch code {
+            case 122: // KEYCODE_MOVE_HOME
+                scrolledTarget = 0
+                return true
+            case 92: // KEYCODE_PAGE_UP
+                scrolledTarget = max(0, scrolledTarget - (listBottom - listTop))
+                return true
+            default:
+                return false
             }
         }
     }

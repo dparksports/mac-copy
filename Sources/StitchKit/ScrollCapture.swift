@@ -6,6 +6,13 @@ import Foundation
 public protocol ScrollingScreen: Sendable {
     func capture() async throws -> ScreenFrame
     func swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int) async throws
+    /// Optional Android keyevent (`KEYCODE_MOVE_HOME` = 122, `KEYCODE_PAGE_UP` = 92).
+    /// Returns `true` when the screen supports keyevents.
+    func pressKey(_ code: Int) async throws -> Bool
+}
+
+public extension ScrollingScreen {
+    func pressKey(_ code: Int) async throws -> Bool { false }
 }
 
 /// Why a capture ended before the screen's start. What was captured to that point is kept: a
@@ -345,7 +352,7 @@ public enum ScrollCapture {
                 options: options, shouldStop: shouldStop, onProgress: report
             )
             if ending != nil || shouldStop() { break }
-            if stitcher.position < position {
+            if stitcher.position < position && (probedUpwardOffset == nil || stitcher.position < 0) {
                 // Something scrolled, toward the start: from here the measured band is what
                 // every swipe follows, and its actual displacement calibrates the next drag.
                 if !moved {
@@ -606,9 +613,10 @@ public enum ScrollCapture {
         return (width / 2, max(safeTop, safeBottom - distance), safeBottom)
     }
 
-    /// Rewinds a conversation to its top (beginning) using fast downward pulls strictly
-    /// inside the middle 60% safe zone of the lowest layout region, stopping on the first
-    /// swipe that moves nothing so Android bottom sheets are never pulled closed.
+    /// Rewinds a conversation to its top (beginning). Prefers Android keyevents
+    /// (`KEYCODE_MOVE_HOME` = 122, then `KEYCODE_PAGE_UP` = 92) so `BottomSheetBehavior`
+    /// never receives a downward touch drag on the top page and closes the sheet; falls back
+    /// to safe-zone downward pulls only when keyevents do not scroll the screen.
     private static func rewindToBeginning(
         _ screen: any ScrollingScreen,
         options: Options,
@@ -625,9 +633,7 @@ public enum ScrollCapture {
         let x = current.width / 2
         var swipes = 0
 
-        while swipes < options.maxRewindSwipes && !shouldStop() {
-            try await screen.swipe(x1: x, y1: safeTop, x2: x, y2: safeBottom, millis: 350)
-            swipes += 1
+        func settle() async throws -> ScreenFrame {
             var previous = try await screen.capture()
             if previous.isBlank { throw StitchError.blank }
             let deadline = Date().addingTimeInterval(min(options.settleSeconds, 5))
@@ -638,10 +644,46 @@ public enum ScrollCapture {
                 sameInARow = samePicture(previous, next, band: safeBand) ? sameInARow + 1 : 0
                 previous = next
             }
-            if samePicture(current, previous, band: safeBand) {
-                return (previous, lowest, swipes)
+            return previous
+        }
+
+        // 1. Try KEYCODE_MOVE_HOME (122): jumps straight to the top of RecyclerView/ScrollView
+        //    with zero touch gesture.
+        if !shouldStop(), try await screen.pressKey(122) {
+            let afterHome = try await settle()
+            if !samePicture(current, afterHome, band: safeBand) {
+                return (afterHome, lowest, swipes)
             }
-            current = previous
+        }
+
+        // 2. Try KEYCODE_PAGE_UP (92): walks up one page at a time without touching the sheet.
+        var pagedUp = false
+        while swipes < options.maxRewindSwipes && !shouldStop() {
+            guard try await screen.pressKey(92) else { break }
+            let afterPage = try await settle()
+            if samePicture(current, afterPage, band: safeBand) {
+                if pagedUp {
+                    return (afterPage, lowest, swipes)
+                }
+                break
+            }
+            pagedUp = true
+            current = afterPage
+            swipes += 1
+        }
+        if pagedUp {
+            return (current, lowest, swipes)
+        }
+
+        // 3. Fallback to safe-zone downward pulls when keyevents aren't supported or ignored.
+        while swipes < options.maxRewindSwipes && !shouldStop() {
+            try await screen.swipe(x1: x, y1: safeTop, x2: x, y2: safeBottom, millis: 350)
+            swipes += 1
+            let settled = try await settle()
+            if samePicture(current, settled, band: safeBand) {
+                return (settled, lowest, swipes)
+            }
+            current = settled
         }
         return (current, lowest, swipes)
     }

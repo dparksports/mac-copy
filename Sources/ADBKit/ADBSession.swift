@@ -140,6 +140,18 @@ public actor ADBSession {
         }
     }
 
+    /// Sends one Android key event (`KEYCODE_MOVE_HOME` = 122, `KEYCODE_PAGE_UP` = 92, etc.).
+    public func keyevent(_ code: Int) async throws {
+        let reply = try await run { connection, cancellation in
+            try connection.run(.keyevent(code: code), timeout: Self.commandTimeout, check: { try connection.checkActive(cancellation) })
+        }
+        if !reply.isEmpty,
+           let said = String(data: reply, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !said.isEmpty {
+            log.warning("adb", "The phone answered the keyevent command: \(said.prefix(240))")
+        }
+    }
+
     /// Closes the connection and lets go of the phone's debug interface.
     public func close() async {
         guard isOpen else { return }

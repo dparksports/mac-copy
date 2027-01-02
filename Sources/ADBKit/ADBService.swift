@@ -10,6 +10,8 @@ public enum ADBService: Equatable {
     case screencap
     /// One finger drag across the screen. `millis` is how long the finger takes.
     case swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int)
+    /// One Android key event (such as `KEYCODE_MOVE_HOME` = 122 or `KEYCODE_PAGE_UP` = 92).
+    case keyevent(code: Int)
 
     /// What goes after "exec:" on the wire.
     public var name: String {
@@ -21,6 +23,8 @@ public enum ADBService: Equatable {
                 String(max(0, min(value, 99_999)))
             }
             return "exec:input swipe \(word(x1)) \(word(y1)) \(word(x2)) \(word(y2)) \(word(millis))"
+        case .keyevent(let code):
+            return "exec:input keyevent \(max(0, min(code, 99_999)))"
         }
     }
 
@@ -29,6 +33,7 @@ public enum ADBService: Equatable {
         switch self {
         case .screencap: return "screencap"
         case .swipe: return "swipe"
+        case .keyevent: return "keyevent"
         }
     }
 }

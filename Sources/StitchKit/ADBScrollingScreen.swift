@@ -24,4 +24,9 @@ public struct ADBScrollingScreen: ScrollingScreen {
     public func swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int) async throws {
         try await session.swipe(x1: x1, y1: y1, x2: x2, y2: y2, millis: millis)
     }
+
+    public func pressKey(_ code: Int) async throws -> Bool {
+        try await session.keyevent(code)
+        return true
+    }
 }
