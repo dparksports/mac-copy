@@ -1334,6 +1334,8 @@ struct ScreenCaptureSheet: View {
             switch capture.phase {
             case .idle, .opening, .waitingForAuthorization, .photographing:
                 connecting
+            case .positioning:
+                positioning
             case .scrolling:
                 scrolling
             case .done:
@@ -1361,6 +1363,16 @@ struct ScreenCaptureSheet: View {
                      : "Reading the phone's screen…")
             }
             Text("The screen is read over Android's USB debugging, with the cable already attached. Nothing is put on the phone.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The beat before the capture proper: the first frame its swipes are aimed from is
+    /// taken of the chat as the person reads it, so they get it on the screen first.
+    private var positioning: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("The phone is connected. Open the chat on it, positioned the way you read it — full-screen if you can — then press Start.")
+            Text("Before anything is swiped, MacCopy reads from the screen itself where the chat's scrolling part sits: the bars at its edges are left out, and panes are split at their seams. Nothing is tapped on the phone until you press Start.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -1402,6 +1414,13 @@ struct ScreenCaptureSheet: View {
                 Text("The whole of what was on the screen, \(capture.sizeDescription), oldest at the top.")
             } else {
                 Text(capture.sizeDescription)
+            }
+            // Said with the picture kept, not as a failure: a screen that never moved is
+            // either already whole or one the swiping can't reach, and only the person
+            // looking at it can tell which.
+            if capture.isScrolling, let hint = capture.hint {
+                Label(hint, systemImage: "hand.draw")
+                    .foregroundStyle(.orange)
             }
             // The intruder was quite possibly the Allow box again: this connection needed it,
             // and the box is the one thing a phone that keeps forgetting shows by itself.
@@ -1467,6 +1486,11 @@ struct ScreenCaptureSheet: View {
         case .idle, .opening, .waitingForAuthorization, .photographing:
             Button("Cancel") { capture.dismiss() }
                 .keyboardShortcut(.cancelAction)
+        case .positioning:
+            Button("Cancel") { capture.dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Start") { capture.start() }
+                .keyboardShortcut(.defaultAction)
         case .scrolling:
             Button("Stop and Keep What's Captured") { capture.stop() }
                 .keyboardShortcut(.defaultAction)

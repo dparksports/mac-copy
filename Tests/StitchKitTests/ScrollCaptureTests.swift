@@ -36,6 +36,10 @@ import Testing
         let capture = try await ScrollCapture.run(screen: screen)
 
         #expect(capture.ending == nil)
+        // Nothing ever moved, and the same words are said as for a screen the swiping
+        // can't reach: only the person looking at the picture can tell the two apart, and
+        // the picture stands either way.
+        #expect(capture.hint == ScrollCapture.neverMovedHint)
         let picture = try picture(from: capture.images)
         #expect(capture.images.count == 1)
         // The whole conversation, and nothing like a second screen of it.
@@ -44,7 +48,8 @@ import Testing
         let match = check(picture, against: chat)
         #expect(match.wrong.isEmpty)
         #expect(match.startsAt + picture.height >= chat.content.height - 16)
-        // Two swipes that moved nothing, and no more.
+        // A swipe inside the first frame's one guess, then one down the middle of the
+        // screen, and no more: nothing moved in either.
         #expect(screen.swipeCount == 2)
     }
 
@@ -112,20 +117,19 @@ import Testing
         let screen = SimulatedChatScreen()
         // Four screens' worth per drag: more than any two frames could be matched across.
         screen.distanceMultiplier = 4
-        let first = screen.chat.frame()
 
         let capture = try await ScrollCapture.run(screen: screen)
 
         #expect(capture.ending == .lostTrack)
-        // Nothing beyond the first screen was placed, and it's exactly as it was, fixed parts
-        // and all, since no second frame ever showed which rows scroll.
+        // What was followed before the thread was lost is the list's own rows, truthfully
+        // joined and anchored at the conversation's newest end; the capture says the rest
+        // went by too fast to follow rather than guess at it.
         try #require(capture.images.count == 1)
         let picture = try picture(from: capture.images)
-        let guessed = screen.chat.screenHeight / 10
-        #expect(picture.height == screen.chat.screenHeight * 9 / 10 - guessed)
-        for row in 0..<picture.height {
-            #expect(picture.row(row) == first.row(row + guessed))
-        }
+        #expect(picture.height < screen.chat.content.height / 2)
+        let match = check(picture, against: screen.chat, covered: 16)
+        #expect(match.wrong.isEmpty)
+        #expect(match.startsAt + picture.height >= screen.chat.content.height - 16)
     }
 
     @Test func progressIsReportedAlongTheWay() async throws {
@@ -140,6 +144,44 @@ import Testing
         #expect(seen.contains { $0.preview != nil })
         // It only ever grows.
         #expect(zip(seen, seen.dropFirst()).allSatisfy { $0.screens <= $1.screens + 0.0001 })
+    }
+
+    @Test func aChatInAHalfScreenWindowIsFoundAndCaptured() async throws {
+        // The chat shares the screen with a browser page, above a navigation bar: a swipe
+        // through the middle of the screen lands outside the chat and does nothing.
+        let screen = SplitChatScreen()
+        let chat = screen.chat
+
+        let capture = try await ScrollCapture.run(screen: screen)
+
+        // Every swipe landed inside the window, from the first: the first frame's own
+        // guess is where the first swipe went, and the window is the lowest pane on the
+        // screen.
+        #expect(screen.outsideSwipes == 0)
+        #expect(capture.ending == nil)
+        #expect(capture.hint == nil)
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        #expect(picture.height > 520)
+        let match = check(picture, against: chat)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count), starting at \(match.startsAt)")
+        // The whole conversation, from its first row to the last of what the window showed.
+        #expect(match.startsAt >= 0 && match.startsAt < 16)
+        #expect(match.startsAt + picture.height >= chat.content.height - 16)
+    }
+
+    @Test func aScreenThatIgnoresEverySwipeIsSaidSoNotJustDone() async throws {
+        let screen = StillScreen()
+
+        let capture = try await ScrollCapture.run(screen: screen)
+
+        // The picture stands, and the screen never moving is said with it: a capture that
+        // scrolled nothing isn't handed over as though the whole conversation was in it.
+        #expect(capture.ending == nil)
+        #expect(capture.hint == ScrollCapture.neverMovedHint)
+        #expect(capture.images.count == 1)
+        // The first frame's guesses each got their swipe, then the middle of the screen.
+        #expect(screen.swipeCount == 2)
     }
 
     // MARK: Guided mode — the person scrolls, MacCopy only watches
@@ -169,7 +211,10 @@ import Testing
         try #require(capture.images.count == 1)
         let picture = try picture(from: capture.images)
         #expect(picture.height > chat.bandHeight)
-        let match = check(picture, against: chat)
+        // The last stretch of the picture is the strip that stays put below the list —
+        // the message box — which the picture carries with its newest rows by design;
+        // every row that claims to be the list's must be the list's own.
+        let match = check(picture, against: chat, coveredEnd: 64)
         #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count), starting at \(match.startsAt)")
     }
 

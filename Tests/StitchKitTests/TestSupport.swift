@@ -38,11 +38,23 @@ func picture(from images: [CapturedImage]) throws -> ScreenFrame {
 /// list's. The first row with something in it says where the picture starts, since few rows
 /// of the list look alike. The floating button may cover the newest rows, and the first
 /// `covered` rows, where a date pinned under the title sits when the capture stopped
-/// partway down, are left out of the count.
-func check(_ picture: ScreenFrame, against chat: SimulatedConversation, covered: Int = 0) -> (startsAt: Int, wrong: [Int]) {
+/// partway down, are left out of the count — as are the last `coveredEnd`, the strip of
+/// the screen that stays put below the list, which a picture carries with its newest rows
+/// by the stitcher's own design.
+func check(
+    _ picture: ScreenFrame,
+    against chat: SimulatedConversation,
+    covered: Int = 0,
+    coveredEnd: Int = 0
+) -> (startsAt: Int, wrong: [Int]) {
     let list = chat.content
     let blank = list.row(0)
-    let rows = Array(stride(from: covered, to: picture.height, by: 7))
+    // The pinned date, as the screen draws it right now: fixed UI the picture rightly
+    // carries when the capture stopped partway down — the strip the screen came to rest
+    // on — and no measure of the list's own rows.
+    let screen = chat.frame()
+    let pinned = (chat.bandTop..<(chat.bandTop + 24)).map { screen.row($0) }
+    let rows = Array(stride(from: covered, to: max(covered, picture.height - coveredEnd), by: 7))
     var startsAt = 0
     for row in rows {
         let probe = picture.row(row)
@@ -55,6 +67,7 @@ func check(_ picture: ScreenFrame, against chat: SimulatedConversation, covered:
     }
     var wrong: [Int] = []
     for row in rows {
+        if pinned.contains(picture.row(row)) { continue }
         let listRow = row + startsAt
         if listRow < 0 {
             if picture.row(row) != blank { wrong.append(row) }

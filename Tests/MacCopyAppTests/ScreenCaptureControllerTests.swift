@@ -48,10 +48,30 @@ import StitchKit
         #expect(controller.via == .builtIn(remembered: true))
     }
 
+    @Test func aScrollingCaptureWaitsForTheChatToBeReadyBeforeItsFirstSwipe() async {
+        let screen = SimulatedChatScreen(SimulatedConversation(bubbles: 14))
+        let controller = controller(showing: screen)
+        let capture = Task { await controller.captureScrollingScreen() }
+
+        #expect(await eventually(timeout: 60) { controller.phase == .positioning })
+        // Getting the chat ready costs the phone nothing: not one screenshot, not one
+        // swipe, until the person says Start — the first frame is what the swipes are
+        // aimed from, so it waits to be of the chat itself.
+        #expect(screen.captures == 0 && screen.swipeCount == 0)
+
+        await controller.start()
+        await capture.value
+
+        #expect(controller.phase == .done)
+        #expect(controller.images.count == 1 && controller.images[0].height > 800)
+    }
+
     @Test func aScrollingCaptureRunsBackToTheStartAndStopsByItself() async {
         let controller = controller(showing: SimulatedChatScreen(SimulatedConversation(bubbles: 14)))
-
-        await controller.captureScrollingScreen()
+        let capture = Task { await controller.captureScrollingScreen() }
+        #expect(await eventually(timeout: 60) { controller.phase == .positioning })
+        await controller.start()
+        await capture.value
 
         #expect(controller.phase == .done)
         #expect(controller.isScrolling)
@@ -69,6 +89,8 @@ import StitchKit
         let screen = SimulatedChatScreen(SimulatedConversation(bubbles: 40))
         let controller = controller(showing: screen)
         let capture = Task { await controller.captureScrollingScreen() }
+        #expect(await eventually(timeout: 60) { controller.phase == .positioning })
+        await controller.start()
         #expect(await eventually(timeout: 60) { controller.swipes >= 2 })
 
         controller.stop()
@@ -86,6 +108,8 @@ import StitchKit
     @Test func aSecondAskWhileBusyIsIgnored() async {
         let controller = controller(showing: SimulatedChatScreen(SimulatedConversation(bubbles: 40)))
         let capture = Task { await controller.captureScrollingScreen() }
+        #expect(await eventually(timeout: 60) { controller.phase == .positioning })
+        await controller.start()
         #expect(await eventually(timeout: 60) { controller.phase == .scrolling })
 
         await controller.takeScreenshot()
@@ -99,6 +123,8 @@ import StitchKit
     @Test func closingTheSheetWhileCapturingThrowsThePictureAway() async {
         let controller = controller(showing: SimulatedChatScreen(SimulatedConversation(bubbles: 40)))
         let capture = Task { await controller.captureScrollingScreen() }
+        #expect(await eventually(timeout: 60) { controller.phase == .positioning })
+        await controller.start()
         #expect(await eventually(timeout: 60) { controller.phase == .scrolling })
 
         controller.dismiss()

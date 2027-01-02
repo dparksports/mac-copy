@@ -23,6 +23,10 @@ public final class ScreenCaptureController {
         case waitingForAuthorization
         /// Taking one picture of the screen.
         case photographing
+        /// The phone is connected; the person is getting the chat on it ready. The capture
+        /// begins when they say so — its first frame is where the screen's own layout is
+        /// read from, so it's taken of the chat, not of whatever was on it a moment ago.
+        case positioning
         /// Swiping back toward the start of what's on the screen.
         case scrolling
         /// There's a picture to save.
@@ -76,6 +80,8 @@ public final class ScreenCaptureController {
     private let log: DiagnosticsLog
     /// Set by `stop`, read from the capture as it runs off the main actor.
     private let stopAsked = Flag()
+    /// Set by `start`, read from the wait before the capture proper begins.
+    private let startAsked = Flag()
     /// Set when the sheet is closed while something is under way, so nothing is shown for it.
     private var givenUp = false
     /// Bumped whenever a new capture starts, so progress from the last one is dropped.
@@ -88,7 +94,7 @@ public final class ScreenCaptureController {
 
     /// Whether a picture is being taken, so commands can be greyed out until it's done.
     public var isBusy: Bool {
-        phase == .opening || phase == .waitingForAuthorization || phase == .photographing || phase == .scrolling
+        phase == .opening || phase == .waitingForAuthorization || phase == .photographing || phase == .positioning || phase == .scrolling
     }
 
     /// What there is to save.
@@ -104,17 +110,19 @@ public final class ScreenCaptureController {
     public func takeScreenshot() async {
         await run(scrolling: false, guided: false) { screen, _ in
             let image = try await ScrollCapture.screenshot(of: screen)
-            return ([image], nil)
+            return ([image], nil, nil)
         }
     }
 
     /// The whole of what's on the screen, back to its start: it swipes toward the older
     /// messages and watches, until two swipes in a row move nothing or `stop` is called.
+    /// The person gets the chat ready on the phone first and says `start`: the capture's
+    /// first frame — the one its swipes are aimed from — is of the chat as they read it.
     public func captureScrollingScreen() async {
         let stopAsked = self.stopAsked
-        await run(scrolling: true, guided: false) { screen, report in
+        await run(scrolling: true, guided: false, positioning: true) { screen, report in
             let capture = try await ScrollCapture.run(screen: screen, shouldStop: { stopAsked.isSet }, onProgress: report)
-            return (capture.images, capture.ending)
+            return (capture.images, capture.ending, capture.hint)
         }
     }
 
@@ -125,8 +133,13 @@ public final class ScreenCaptureController {
         let stopAsked = self.stopAsked
         await run(scrolling: true, guided: true) { screen, report in
             let capture = try await ScrollCapture.watchOnly(screen: screen, shouldStop: { stopAsked.isSet }, onProgress: report)
-            return (capture.images, capture.ending)
+            return (capture.images, capture.ending, capture.hint)
         }
+    }
+
+    /// The chat is on the phone, positioned the way the person reads it: begin capturing.
+    public func start() {
+        startAsked.set()
     }
 
     /// Ends a scrolling capture at the next look at the screen. What was captured is kept.
@@ -171,13 +184,17 @@ public final class ScreenCaptureController {
 
     /// Opens the phone's screen, runs `capture` over it with a way to report progress, and
     /// closes it again. What comes of it is shown unless the sheet was closed meanwhile.
+    /// With `positioning`, the opened screen is held while the person gets the chat on the
+    /// phone ready, and the capture proper begins when they say start.
     private func run(
         scrolling: Bool,
         guided: Bool,
-        _ capture: @escaping @Sendable (any ScrollingScreen, _ report: @escaping @Sendable (ScrollCapture.Progress) -> Void) async throws -> (images: [CapturedImage], ending: CaptureEnding?)
+        positioning: Bool = false,
+        _ capture: @escaping @Sendable (any ScrollingScreen, _ report: @escaping @Sendable (ScrollCapture.Progress) -> Void) async throws -> (images: [CapturedImage], ending: CaptureEnding?, hint: String?)
     ) async {
         guard !isBusy else { return }
         stopAsked.clear()
+        startAsked.clear()
         isStopping = false
         givenUp = false
         generation += 1
@@ -198,8 +215,10 @@ public final class ScreenCaptureController {
         let generation = self.generation
         let source = self.source
         let log = self.log
+        let startAsked = self.startAsked
+        let stopAsked = self.stopAsked
         // The work runs off the main actor; what it reports comes back here with its generation.
-        let outcome: Result<(images: [CapturedImage], ending: CaptureEnding?, via: OpenedVia), Error> = await Task.detached { [weak self] in
+        let outcome: Result<(images: [CapturedImage], ending: CaptureEnding?, hint: String?, via: OpenedVia), Error> = await Task.detached { [weak self] in
             // Held for as long as the capture runs, so it can report back; a sheet closed meanwhile
             // is `givenUp`, and the report is dropped there.
             guard let controller = self else { return .failure(CancellationError()) }
@@ -207,13 +226,23 @@ public final class ScreenCaptureController {
                 let (opened, via) = try await source.openScreen { stage in
                     Task { @MainActor in controller.noted(stage, generation: generation) }
                 }
+                if positioning {
+                    await controller.readyToPosition(generation: generation)
+                    // The person is getting the chat on the phone. The capture proper — its
+                    // first frame, which is what its swipes are aimed from — begins when
+                    // they say so, or never, if the sheet is closed instead.
+                    while !(startAsked.isSet || stopAsked.isSet), !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(80))
+                    }
+                    guard startAsked.isSet, !Task.isCancelled else { throw CancellationError() }
+                }
                 await controller.opened(generation: generation)
                 do {
                     let captured = try await capture(opened.screen) { progress in
                         Task { @MainActor in controller.show(progress, generation: generation) }
                     }
                     await opened.close()
-                    return .success((captured.images, captured.ending, via))
+                    return .success((captured.images, captured.ending, captured.hint, via))
                 } catch {
                     await opened.close()
                     throw error
@@ -230,9 +259,10 @@ public final class ScreenCaptureController {
             return
         }
         switch outcome {
-        case .success(let (images, ending, via)):
+        case .success(let (images, ending, hint, via)):
             self.images = images
             self.ending = ending
+            self.hint = hint
             self.wasStopped = stopAsked.isSet && ending == nil
             self.preview = images.last.flatMap(Self.thumbnail)
             self.via = via
@@ -245,6 +275,12 @@ public final class ScreenCaptureController {
                 log.info("screen", "Scrolling capture: \(swipes) swipes, \(rows) rows\(ending == nil ? "" : ", ended early: \(ending?.message ?? "")")")
             case (false, false):
                 log.info("screen", "Screenshot \(images.first?.width ?? 0)×\(images.first?.height ?? 0)")
+            }
+            if let hint, scrolling {
+                // Said with the picture kept, not as a failure: a screen that never moved
+                // is either already whole or one the swiping can't reach, and only the
+                // person looking at it can tell which.
+                log.info("screen", hint)
             }
         case .failure(let error):
             self.failure = Self.failure(from: error)
@@ -273,6 +309,13 @@ public final class ScreenCaptureController {
     private func opened(generation: Int) {
         guard generation == self.generation, !givenUp, isBusy else { return }
         phase = isScrolling ? .scrolling : .photographing
+    }
+
+    /// The phone is connected and waiting on the person: the sheet says what to get ready
+    /// on it, and nothing is swiped until they answer.
+    private func readyToPosition(generation: Int) {
+        guard generation == self.generation, !givenUp, isBusy else { return }
+        phase = .positioning
     }
 
     /// Progress from a scrolling capture, from off the main actor.

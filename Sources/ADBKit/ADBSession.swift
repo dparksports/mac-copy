@@ -124,9 +124,19 @@ public actor ADBSession {
     /// Drags one finger across the screen, for a scrolling screenshot. The drag goes from
     /// (`x1`, `y1`) to (`x2`, `y2`), in pixels of the screen `screencap` reports, and takes
     /// `millis`. It's the whole of what MacCopy ever does to the phone beyond reading it.
+    ///
+    /// The phone's answer is read, not thrown away: `input` says nothing when a swipe works,
+    /// so anything it does say is a refusal or a failure no exit status ever reports back
+    /// over this channel. A phone that silently ignores the swipe stays silent — this is
+    /// for the phone that says why.
     public func swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int) async throws {
-        try await run { connection, cancellation in
+        let reply = try await run { connection, cancellation in
             try connection.run(.swipe(x1: x1, y1: y1, x2: x2, y2: y2, millis: millis), timeout: Self.commandTimeout, check: { try connection.checkActive(cancellation) })
+        }
+        if !reply.isEmpty,
+           let said = String(data: reply, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !said.isEmpty {
+            log.warning("adb", "The phone answered the swipe command: \(said.prefix(240))")
         }
     }
 

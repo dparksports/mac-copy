@@ -186,15 +186,30 @@ public final class ScrollStitcher {
         settled = latest
     }
 
+    /// A guess from the first frame at where the scrolling part sits, adopted until the
+    /// frames themselves have shown which rows really scroll — which they do with the first
+    /// pair that matches, and keep doing from there. It narrows the search, so a pane that
+    /// shares the screen with the scrolling part doesn't out-weigh it row for row; it never
+    /// overrides what the frames go on to say.
+    public func adopt(_ band: Range<Int>) {
+        let top = max(0, min(height - 64, band.lowerBound))
+        let bottom = max(top + 64, min(height, band.upperBound))
+        bandTop = top
+        bandBottom = bottom
+    }
+
     /// The picture, oldest part first. The strips at the very top and bottom that no frame
     /// had well in view are filled from the frames that show them at all.
     public func finish() -> [CapturedImage] {
         guard let oldest, let first else { return [] }
-        // After a drag past the start of the conversation, the strip at the top of the scrolling
-        // part is taken from the frame the screen came back to: it shows those rows as they
-        // are, where a frame from the drag may have shown them stretched. The rows above where
-        // it came to rest, which only the drag showed, are left off.
-        if let settled, settled.origin > origin {
+        // The strip at the top of the scrolling part is taken from the frame the screen came
+        // to rest on: it shows those rows as they are, where a frame from a drag may have
+        // shown them stretched. When the screen went past the start and sprang back, it came
+        // to rest below the oldest frame, and this strip bridges the two. When a capture
+        // ends with the screen at rest on the oldest frame it has — a reading pause
+        // mid-list, a capture stopped by the person — this strip is the one part of that
+        // frame placement never wrote, and without it the picture begins a strip too low.
+        if let settled {
             write(settled.frame, screenRows: bandTop..<(bandTop + topMargin), atOrigin: settled.origin)
         }
         write(oldest, screenRows: bandTop..<bandBottom, atOrigin: oldestOrigin, onlyMissing: true)

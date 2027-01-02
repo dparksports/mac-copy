@@ -105,6 +105,11 @@ import StitchKit
         #expect(!arguments([]).flag("watch"))
     }
 
+    @Test func theNowFlagSkipsTheChatReadyPause() {
+        #expect(arguments(["--now"]).flag("now"))
+        #expect(!arguments([]).flag("now"))
+    }
+
     @Test func theAdbHintIsSaidWhenTheAllowBoxProbablyCameUpAgain() {
         // Something came up, and this connection had needed the Allow box: quite probably
         // the box again, and that's worth saying.

@@ -15,7 +15,8 @@ import TransferKit
 ///     maccopy push <file>... <folder>    Copy files or folders onto the phone
 ///     maccopy screenshot [--to FILE]     A picture of the phone's screen, as it is now
 ///     maccopy capture-scroll [--to F]    The whole of what's on the screen, back to its start;
-///                                        with --watch, you scroll and MacCopy only watches
+///                                        it waits for the chat to be open first (--now skips
+///                                        that); with --watch, you scroll and MacCopy only watches
 ///     maccopy diagnostics [--output F]   A report to send when something isn't working
 ///     maccopy demo <command>             The same commands against a simulated phone
 ///     maccopy help
@@ -364,6 +365,13 @@ struct MacCopyCLI {
             if watch {
                 fputs("Scroll the chat upward on the phone yourself; MacCopy only watches and joins. Ctrl-C stops and saves what's captured.\n", stderr)
             } else {
+                // The first frame is what the swipes are aimed from, so it wants to be of
+                // the chat as the person reads it. A real phone gets a moment to get there;
+                // a simulated one has nothing to get ready.
+                if case .attached = source, !arguments.flag("now") {
+                    fputs("Open the chat on the phone, positioned the way you read it — full-screen if you can.\nPress Return to start capturing (Ctrl-C to give up): ", stderr)
+                    _ = readLine()
+                }
                 fputs("Swiping toward the start of what's on the screen. Leave the phone alone; Ctrl-C stops and saves what's captured.\n", stderr)
             }
             let capture = try await watch
@@ -385,6 +393,11 @@ struct MacCopyCLI {
                 for (image, url) in zip(capture.images, urls) {
                     print("  \(shown(url))  \(image.width) × \(image.height)")
                 }
+            }
+            if let hint = capture.hint, !watch {
+                // Said with the picture kept, not as a failure: a screen that never moved is
+                // either already whole or one the swiping can't reach.
+                fputs(hint + "\n", stderr)
             }
             if let ending = capture.ending {
                 if let hint = adbHint(after: ending, via: via) {
@@ -604,6 +617,8 @@ struct MacCopyCLI {
           --watch                 capture-scroll only: you scroll the chat on the phone, MacCopy
                                   screenshots as you go and joins them. Nothing is tapped on
                                   the phone in this mode.
+          --now                   capture-scroll only: start at once, without the pause that
+                                  waits for the chat to be open and positioned.
           --verbose               Show what's said to the phone, on standard error
 
         Examples:
@@ -619,16 +634,19 @@ struct MacCopyCLI {
 
         Screenshots need USB debugging switched on the phone, in Developer options, and the
         phone's one-time Allow for this Mac. Nothing in these two commands writes to the phone;
-        capture-scroll swipes the screen, down its middle, and nothing else — and with --watch
-        it doesn't even do that: you scroll, MacCopy only watches. A phone that keeps
-        asking to be allowed even with "Always allow" ticked is read with the adb command
-        instead: `--adb` asks for it by name, and without it MacCopy switches on its own.
+        capture-scroll swipes the screen, down its middle, and nothing else — it asks first
+        that the chat be open and positioned, and reads from the screen itself where its
+        scrolling part sits, so a swipe lands inside the chat even when it shares the screen
+        with something else. With --watch it doesn't even swipe: you scroll, MacCopy only
+        watches. A phone that keeps asking to be allowed even with "Always allow" ticked is
+        read with the adb command instead: `--adb` asks for it by name, and without it
+        MacCopy switches on its own.
         """)
     }
 
     // MARK: Helpers
 
-    static let version = "2027.01.01.5"
+    static let version = "2027.01.01.6"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }
