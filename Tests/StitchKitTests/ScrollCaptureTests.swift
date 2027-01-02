@@ -262,6 +262,46 @@ import Testing
         #expect(match.startsAt + picture.height >= chat.content.height - 16)
     }
 
+    @Test func startingAtTheBottomOfAHalfSheetRewindsToBeginningAndCapturesAll() async throws {
+        let screen = HalfSheetHeaderFooterScreen()
+        screen.scrollToBottom()
+        let chat = screen.chat
+
+        var options = ScrollCapture.Options()
+        options.startFromBeginning = true
+        let capture = try await ScrollCapture.run(screen: screen, options: options)
+
+        #expect(!screen.closed, "rewinding must stay inside the safe zone and never dismiss the sheet")
+        #expect(!screen.openedComposer, "capturing must never touch the bottom composer bar")
+        #expect(capture.ending == nil)
+        #expect(capture.hint == nil)
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        let match = check(picture, against: chat, covered: 64)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count)")
+        #expect(match.startsAt < 16)
+        #expect(match.startsAt + picture.height >= chat.content.height - 16)
+    }
+
+    @Test func startingInTheMiddleOfAConversationRewindsToBeginningAndCapturesAll() async throws {
+        let screen = SimulatedChatScreen()
+        screen.chat.scrollTo(screen.chat.content.height / 2)
+        let chat = screen.chat
+
+        var options = ScrollCapture.Options()
+        options.startFromBeginning = true
+        let capture = try await ScrollCapture.run(screen: screen, options: options)
+
+        #expect(capture.ending == nil)
+        #expect(capture.hint == nil)
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        let match = check(picture, against: chat, covered: 64)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count)")
+        #expect(match.startsAt < 16)
+        #expect(match.startsAt + picture.height >= chat.content.height - 16)
+    }
+
     // MARK: Guided mode — the person scrolls, MacCopy only watches
 
     @Test func guidedModeJoinsWhatTheHandScrolledAndNeverSwipes() async throws {

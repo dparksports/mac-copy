@@ -63,6 +63,12 @@ public enum ScrollCapture {
         /// Guided mode only: how long the screen may sit still before the capture decides
         /// the person has stopped scrolling and is done.
         public var stillSeconds: TimeInterval = 2.5
+        /// When true, rewinds to the top (beginning) of the conversation inside the safe
+        /// middle zone before capturing top-to-bottom via upward pushes, so chats opened
+        /// in the middle or at the bottom still capture every bubble from the start.
+        public var startFromBeginning = false
+        /// Safety cap on downward rewind swipes when `startFromBeginning` is enabled.
+        public var maxRewindSwipes = 25
 
         public init() {}
     }
@@ -135,6 +141,27 @@ public enum ScrollCapture {
         onProgress: @Sendable (Progress) -> Void = { _ in }
     ) async throws -> Capture {
         var swipes = 0
+        if options.startFromBeginning {
+            let rewind = try await rewindToBeginning(screen, options: options, shouldStop: shouldStop)
+            swipes = rewind.swipes
+            if shouldStop() {
+                return Capture(images: [CapturedImage(png: rewind.topFrame.png(), width: rewind.topFrame.width, height: rewind.topFrame.height)])
+            }
+            let mirror = MirroredScreen(wrapped: screen, height: rewind.topFrame.height)
+            let flippedBand = (rewind.topFrame.height - rewind.region.bottom)..<(rewind.topFrame.height - rewind.region.top)
+            let down = try await attempt(
+                mirror, mirrored: true,
+                initialBand: flippedBand,
+                swipesSoFar: swipes, options: options, shouldStop: shouldStop, onProgress: onProgress
+            )
+            var flipped: [CapturedImage] = []
+            for image in down.capture.images {
+                let frame = try ScreenFrame(png: image.png)
+                flipped.append(CapturedImage(png: frame.flipped().png(), width: frame.width, height: frame.height))
+            }
+            let hint: String? = down.outcome == .captured ? down.capture.hint : Self.neverMovedHint
+            return Capture(images: flipped, ending: down.capture.ending, hint: hint)
+        }
         let first = try await attempt(screen, mirrored: false, swipesSoFar: 0, options: options, shouldStop: shouldStop, onProgress: onProgress)
         swipes = first.swipesUsed
         switch first.outcome {
@@ -207,7 +234,8 @@ public enum ScrollCapture {
         // always offers at least one stretch — a frame with nothing to say still offers
         // itself whole.)
         let lowest = layout.regions.last!
-        stitcher.adopt(initialBand ?? (lowest.top..<lowest.bottom))
+        let activeRegion = initialBand.map { ScreenLayout.Region(top: $0.lowerBound, bottom: $0.upperBound) } ?? lowest
+        stitcher.adopt(activeRegion.top..<activeRegion.bottom)
         _ = stitcher.add(first)
         for extra in initialFrames.dropFirst() {
             _ = stitcher.add(extra)
@@ -226,8 +254,9 @@ public enum ScrollCapture {
         // Discovery: the stretches of the first frame that could be scrolling, the lowest
         // first — the part of a screen a thumb actually scrolls is usually the lowest pane,
         // and a drag kept inside one is never cancelled at a window's edge.
-        var nextRegion = layout.regions.count - 1
-        var triedTheBand = layout.regions.count > 1
+        let candidateRegions = initialBand != nil ? [activeRegion] : layout.regions
+        var nextRegion = candidateRegions.count - 1
+        var triedTheBand = initialBand != nil || layout.regions.count > 1
         var moved = initialFrames.count > 1 && stitcher.position < 0
         var probedUpwardOffset: Int?
         var probedFrames: [ScreenFrame] = []
@@ -281,7 +310,7 @@ public enum ScrollCapture {
             if moved || probedUpwardOffset != nil {
                 drag = bandDrag(for: stitcher, calibration: calibration)
             } else if nextRegion >= 0 {
-                let region = layout.regions[nextRegion]
+                let region = candidateRegions[nextRegion]
                 nextRegion -= 1
                 // The stretch being tried is also where the frames are compared, until
                 // they say which rows really scroll.
@@ -319,6 +348,12 @@ public enum ScrollCapture {
             if stitcher.position < position {
                 // Something scrolled, toward the start: from here the measured band is what
                 // every swipe follows, and its actual displacement calibrates the next drag.
+                if !moved {
+                    let settled = try await screen.capture()
+                    if let trimmed = movingBand(between: first, and: settled, within: stitcher.bandTop..<stitcher.bandBottom) {
+                        stitcher.adopt(trimmed)
+                    }
+                }
                 calibration.record(dragDistance: dragDistance, actualPixels: position - stitcher.position)
                 moved = true
                 stillSwipes = 0
@@ -569,6 +604,46 @@ public enum ScrollCapture {
         let safeHeight = max(48, safeBottom - safeTop)
         let distance = max(48, min(safeHeight * 2 / 3, region.height / 4))
         return (width / 2, max(safeTop, safeBottom - distance), safeBottom)
+    }
+
+    /// Rewinds a conversation to its top (beginning) using fast downward pulls strictly
+    /// inside the middle 60% safe zone of the lowest layout region, stopping on the first
+    /// swipe that moves nothing so Android bottom sheets are never pulled closed.
+    private static func rewindToBeginning(
+        _ screen: any ScrollingScreen,
+        options: Options,
+        shouldStop: @Sendable () -> Bool
+    ) async throws -> (topFrame: ScreenFrame, region: ScreenLayout.Region, swipes: Int) {
+        var current = try await screen.capture()
+        if current.isBlank { throw StitchError.blank }
+        let layout = ScreenLayout(frame: current)
+        let lowest = layout.regions.last!
+        let inset = max(16, lowest.height / 5)
+        let safeTop = lowest.top + inset
+        let safeBottom = lowest.bottom - inset
+        let safeBand = safeTop..<safeBottom
+        let x = current.width / 2
+        var swipes = 0
+
+        while swipes < options.maxRewindSwipes && !shouldStop() {
+            try await screen.swipe(x1: x, y1: safeTop, x2: x, y2: safeBottom, millis: 350)
+            swipes += 1
+            var previous = try await screen.capture()
+            if previous.isBlank { throw StitchError.blank }
+            let deadline = Date().addingTimeInterval(min(options.settleSeconds, 5))
+            var sameInARow = 0
+            while sameInARow < 2 && Date() < deadline && !shouldStop() {
+                let next = try await screen.capture()
+                if next.isBlank { throw StitchError.blank }
+                sameInARow = samePicture(previous, next, band: safeBand) ? sameInARow + 1 : 0
+                previous = next
+            }
+            if samePicture(current, previous, band: safeBand) {
+                return (previous, lowest, swipes)
+            }
+            current = previous
+        }
+        return (current, lowest, swipes)
     }
 
     /// Estimates the exact scrolling rows within `region` by trimming unchanged top header

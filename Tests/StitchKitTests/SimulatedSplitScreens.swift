@@ -246,6 +246,14 @@ final class HalfSheetHeaderFooterScreen: ScrollingScreen, @unchecked Sendable {
     var closed: Bool { lock.withLock { _closed } }
     var openedComposer: Bool { lock.withLock { _openedComposer } }
 
+    func scrollToBottom() {
+        lock.withLock {
+            let most = max(0, chat.content.height - (listBottom - listTop))
+            scrolled = most
+            scrolledTarget = most
+        }
+    }
+
     func capture() async throws -> ScreenFrame {
         lock.withLock {
             if scrolled != scrolledTarget {
@@ -266,9 +274,13 @@ final class HalfSheetHeaderFooterScreen: ScrollingScreen, @unchecked Sendable {
                 _openedComposer = true
                 return
             }
-            guard !_closed, !_openedComposer, y1 >= listTop, y1 < listBottom, drag < 0 else { return }
+            guard !_closed, !_openedComposer, y1 >= listTop, y1 < listBottom else { return }
             let most = max(0, chat.content.height - (listBottom - listTop))
-            scrolledTarget = min(most, scrolledTarget - drag - (-drag) / 4)
+            if drag < 0 {
+                scrolledTarget = min(most, scrolledTarget - drag - (-drag) / 4)
+            } else if drag > 0 {
+                scrolledTarget = max(0, scrolledTarget - drag - drag / 4)
+            }
         }
     }
 

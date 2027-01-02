@@ -121,7 +121,9 @@ public final class ScreenCaptureController {
     public func captureScrollingScreen() async {
         let stopAsked = self.stopAsked
         await run(scrolling: true, guided: false, positioning: true) { screen, report in
-            let capture = try await ScrollCapture.run(screen: screen, shouldStop: { stopAsked.isSet }, onProgress: report)
+            var options = ScrollCapture.Options()
+            options.startFromBeginning = true
+            let capture = try await ScrollCapture.run(screen: screen, options: options, shouldStop: { stopAsked.isSet }, onProgress: report)
             return (capture.images, capture.ending, capture.hint)
         }
     }
