@@ -100,7 +100,7 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
         let drag = y2 - y1
         // Outside the window's own rows, a finger does nothing, whichever way the window
         // rolls: the page behind isn't the chat, and bars don't scroll.
-        guard y1 > windowTop + 8, y2 < windowBottom - 8 else {
+        guard y1 > windowTop + 8, y2 > windowTop + 8, y1 < windowBottom - 8, y2 < windowBottom - 8 else {
             outside += 1
             return
         }
@@ -115,10 +115,8 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
             }
             return
         }
-        // Outside the window's own rows, a finger does nothing: the page behind isn't the
-        // chat, and bars don't scroll.
-        guard y1 > windowTop + 8, y2 < windowBottom - 8, drag > 0 else {
-            outside += 1
+        guard drag > 0 else {
+            up += 1
             return
         }
         // The same arithmetic as a full-screen chat: a drag carries a fling a quarter of

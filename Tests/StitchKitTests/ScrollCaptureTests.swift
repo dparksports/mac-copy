@@ -48,9 +48,9 @@ import Testing
         let match = check(picture, against: chat)
         #expect(match.wrong.isEmpty)
         #expect(match.startsAt + picture.height >= chat.content.height - 16)
-        // A swipe inside the first frame's one guess, then one down the middle of the
-        // screen, then both again pushed the other way: nothing moved in any of them.
-        #expect(screen.swipeCount == 4)
+        // An initial upward probe, a swipe inside the first frame's one guess, one down the
+        // middle of the screen, then both pushed the other way: nothing moved in any of them.
+        #expect(screen.swipeCount == 5)
     }
 
     @Test func stoppingGivesWhatWasCapturedSoFar() async throws {
@@ -180,9 +180,9 @@ import Testing
         #expect(capture.ending == nil)
         #expect(capture.hint == ScrollCapture.neverMovedHint)
         #expect(capture.images.count == 1)
-        // The first frame's guesses each got their swipe, then the middle of the screen,
-        // then the whole sweep pushed the other way before giving up.
-        #expect(screen.swipeCount == 4)
+        // An initial upward probe, then the first frame's guesses, the middle of the screen,
+        // and the mirrored sweep before giving up.
+        #expect(screen.swipeCount == 5)
     }
 
     @Test func aWindowThatRollsTowardItsStartWhenPushedUpIsCapturedMirrored() async throws {

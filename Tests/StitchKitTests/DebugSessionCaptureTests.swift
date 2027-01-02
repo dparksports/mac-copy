@@ -48,12 +48,16 @@ import Testing
         let swipes = commands.filter { $0.hasPrefix("exec:input swipe ") }
         #expect(commands.count - swipes.count == screen.captures)
         #expect(swipes.count == screen.swipeCount)
-        for swipe in swipes {
+        for (index, swipe) in swipes.enumerated() {
             let words = swipe.split(separator: " ")
             #expect(words[0] == "exec:input" && words[1] == "swipe")
             let x1 = Int(words[2])!, y1 = Int(words[3])!, x2 = Int(words[4])!, y2 = Int(words[5])!
             #expect(x1 == x2 && x1 == screen.chat.width / 2)
-            #expect(y2 > y1)
+            if index == 0 {
+                #expect(y2 < y1)
+            } else {
+                #expect(y2 > y1)
+            }
         }
     }
 

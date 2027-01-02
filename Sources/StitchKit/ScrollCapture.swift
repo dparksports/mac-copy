@@ -140,8 +140,11 @@ public enum ScrollCapture {
         case .captured:
             return first.capture
         case .neverMoved, .inverted:
+            let seed = first.probedFrames.map { $0.flipped() }
+            let seedBand = first.probedBand.map { (first.frameHeight - $0.upperBound)..<(first.frameHeight - $0.lowerBound) }
             let second = try await attempt(
                 MirroredScreen(wrapped: screen, height: first.frameHeight), mirrored: true,
+                initialFrames: seed, initialBand: seedBand,
                 swipesSoFar: swipes, options: options, shouldStop: shouldStop, onProgress: onProgress
             )
             switch second.outcome {
@@ -176,13 +179,19 @@ public enum ScrollCapture {
     private static func attempt(
         _ screen: any ScrollingScreen,
         mirrored: Bool,
+        initialFrames: [ScreenFrame] = [],
+        initialBand: Range<Int>? = nil,
         swipesSoFar: Int,
         options: Options,
         shouldStop: @Sendable () -> Bool,
         onProgress: @Sendable (Progress) -> Void
-    ) async throws -> (capture: Capture, outcome: AttemptOutcome, swipesUsed: Int, screens: Double, frameHeight: Int) {
+    ) async throws -> (capture: Capture, outcome: AttemptOutcome, swipesUsed: Int, screens: Double, frameHeight: Int, probedFrames: [ScreenFrame], probedBand: Range<Int>?) {
         let started = Date()
-        let first = try await screen.capture()
+        let first: ScreenFrame = if let seedFirst = initialFrames.first {
+            seedFirst
+        } else {
+            try await screen.capture()
+        }
         if first.isBlank { throw StitchError.blank }
         // Where the scrolling part probably is, as the one frame there is so far says: rows
         // that look like bars left out, panes split at their seams. Motion proves it; the
@@ -196,8 +205,11 @@ public enum ScrollCapture {
         // always offers at least one stretch — a frame with nothing to say still offers
         // itself whole.)
         let lowest = layout.regions.last!
-        stitcher.adopt(lowest.top..<lowest.bottom)
+        stitcher.adopt(initialBand ?? (lowest.top..<lowest.bottom))
         _ = stitcher.add(first)
+        for extra in initialFrames.dropFirst() {
+            _ = stitcher.add(extra)
+        }
         let fixedParts = FixedParts(baseline: first, ignoringTop: layout.topBarRows, ignoringBottom: layout.bottomBarRows)
         // The scrolling part gets narrower as the frames show which rows move, which would take
         // rows back off the count, so only the furthest count yet goes out.
@@ -213,10 +225,38 @@ public enum ScrollCapture {
         // first — the part of a screen a thumb actually scrolls is usually the lowest pane,
         // and a drag kept inside one is never cancelled at a window's edge.
         var nextRegion = layout.regions.count - 1
-        var triedTheBand = false
-        var moved = false
+        var triedTheBand = layout.regions.count > 1
+        var moved = initialFrames.count > 1 && stitcher.position < 0
+        var probedUpwardOffset: Int?
+        var probedFrames: [ScreenFrame] = []
+        var probedBand: Range<Int>?
 
-        while !shouldStop() {
+        // Start with a small upward push inside the lowest region: safe for half-opened chat
+        // sheets (never pulls them closed) while measuring direction and offset when it moves.
+        if !mirrored, initialFrames.isEmpty, !shouldStop(), swipes < options.maxSwipes {
+            let probe = upwardProbeDrag(width: first.width, region: lowest)
+            try await screen.swipe(x1: probe.x, y1: probe.start, x2: probe.x, y2: probe.end, millis: options.swipeMillis)
+            swipes += 1
+            ending = try await watch(
+                screen, stitcher: stitcher, fixedParts: fixedParts, swipes: swipesSoFar + swipes,
+                fixed: nil, options: options, shouldStop: shouldStop, onProgress: report
+            )
+            if ending == nil && !shouldStop() {
+                if stitcher.position < 0 {
+                    moved = true
+                } else if stitcher.position > 0 {
+                    probedUpwardOffset = stitcher.position
+                    probedFrames = [first, try await screen.capture()]
+                    probedBand = stitcher.bandTop..<stitcher.bandBottom
+                    // We already measured the scrolling band from the upward nudge; try one
+                    // downward bandDrag strictly inside it rather than probing other regions.
+                    nextRegion = -1
+                    triedTheBand = true
+                }
+            }
+        }
+
+        while ending == nil && !shouldStop() {
             if swipes >= options.maxSwipes || Date().timeIntervalSince(started) >= options.maxSeconds {
                 // Some screens never run out: a feed, or a list that keeps loading more.
                 ending = .limitReached
@@ -224,7 +264,7 @@ public enum ScrollCapture {
             }
             let position = stitcher.position
             let drag: (x: Int, start: Int, end: Int)
-            if moved {
+            if moved || probedUpwardOffset != nil {
                 drag = bandDrag(for: stitcher)
             } else if nextRegion >= 0 {
                 let region = layout.regions[nextRegion]
@@ -246,7 +286,7 @@ public enum ScrollCapture {
                 // that scrolls — or the window scrolls the other way, which whoever called
                 // this tries next. The picture so far stands.
                 stitcher.settle()
-                return (Capture(images: stitcher.finish(), ending: nil), .neverMoved, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height)
+                return (Capture(images: stitcher.finish(), ending: nil), .neverMoved, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height, probedFrames, probedBand)
             }
             try await screen.swipe(x1: drag.x, y1: drag.start, x2: drag.x, y2: drag.end, millis: options.swipeMillis)
             swipes += 1
@@ -274,13 +314,16 @@ public enum ScrollCapture {
                 // mirror next.
                 backward += 1
                 stillSwipes = 0
-                if backward >= 2 {
-                    return (Capture(images: stitcher.finish(), ending: nil), .inverted, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height)
+                if backward >= 2 || probedUpwardOffset != nil {
+                    return (Capture(images: stitcher.finish(), ending: nil), .inverted, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height, probedFrames, probedBand)
                 }
             } else {
                 // A swipe that moved nothing: the top, or the earlier messages are still
                 // loading, or a pane that doesn't scroll. In doubt, give them a moment
                 // before deciding with a second swipe.
+                if probedUpwardOffset != nil {
+                    return (Capture(images: stitcher.finish(), ending: nil), .inverted, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height, probedFrames, probedBand)
+                }
                 stillSwipes += 1
                 if moved, stillSwipes >= 2 {
                     // Nothing moved in two swipes of the measured part, so whatever is on
@@ -294,7 +337,7 @@ public enum ScrollCapture {
         // Here only endings and stillness break the loop: whatever stopped it said its last
         // word, and the capture is final either way.
         let capture = Capture(images: stitcher.finish(), ending: ending, hint: nil)
-        return (capture, .captured, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height)
+        return (capture, .captured, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height, probedFrames, probedBand)
     }
 
     private enum AttemptOutcome {
@@ -460,6 +503,16 @@ public enum ScrollCapture {
         let room = stitcher.bandBottom - start - stitcher.bandHeight / 10
         let distance = max(40, min(stitcher.height * 35 / 100, reach, room))
         return (stitcher.width / 2, start, start + distance)
+    }
+
+    /// A gentle upward push inside the lowest region before any downward pull: safe for
+    /// half-opened chat sheets (never pulls them closed) while measuring whether the pane
+    /// scrolls, its band, and the pixel offset.
+    private static func upwardProbeDrag(width: Int, region: ScreenLayout.Region) -> (x: Int, start: Int, end: Int) {
+        let margin = max(12, region.height / 6)
+        let start = region.bottom - margin
+        let distance = max(36, min(region.height / 5, 80))
+        return (width / 2, start, max(region.top + margin, start - distance))
     }
 
     /// The finger's path while the scrolling part is still being guessed: low inside one of
