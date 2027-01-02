@@ -88,12 +88,22 @@ public final class SimulatedAdbd: @unchecked Sendable {
         if service == ADBService.screencap.name {
             return [display.screenPNG()]
         }
-        if Self.keyevent(in: service) != nil {
+        if Self.keyevent(in: service) != nil || Self.scroll(in: service) != nil {
             return []
         }
         guard let swipe = Self.swipe(in: service) else { return nil }
         display.drag(x1: swipe.x1, y1: swipe.y1, x2: swipe.x2, y2: swipe.y2, millis: swipe.millis)
         return []
+    }
+
+    private static func scroll(in service: String) -> (x: Int, y: Int, vscroll: Int)? {
+        let words = service.split(separator: " ")
+        guard words.count == 7,
+              words[0] == "exec:input", words[1] == "mouse", words[2] == "scroll",
+              words[5] == "--axis", words[6].hasPrefix("VSCROLL,") else { return nil }
+        guard let x = Int(words[3]), let y = Int(words[4]),
+              let v = Int(words[6].dropFirst("VSCROLL,".count)) else { return nil }
+        return (x, y, v)
     }
 
     private static func keyevent(in service: String) -> Int? {

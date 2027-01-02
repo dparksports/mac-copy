@@ -12,6 +12,9 @@ public enum ADBService: Equatable {
     case swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int)
     /// One Android key event (such as `KEYCODE_MOVE_HOME` = 122 or `KEYCODE_PAGE_UP` = 92).
     case keyevent(code: Int)
+    /// One pointer-based mouse wheel scroll at `(x, y)` along `AXIS_VSCROLL`.
+    /// Positive `vscroll` scrolls up toward the beginning; negative scrolls down.
+    case scroll(x: Int, y: Int, vscroll: Int)
 
     /// What goes after "exec:" on the wire.
     public var name: String {
@@ -25,6 +28,11 @@ public enum ADBService: Equatable {
             return "exec:input swipe \(word(x1)) \(word(y1)) \(word(x2)) \(word(y2)) \(word(millis))"
         case .keyevent(let code):
             return "exec:input keyevent \(max(0, min(code, 99_999)))"
+        case .scroll(let x, let y, let vscroll):
+            let cx = max(0, min(x, 99_999))
+            let cy = max(0, min(y, 99_999))
+            let delta = max(-999, min(vscroll, 999))
+            return "exec:input mouse scroll \(cx) \(cy) --axis VSCROLL,\(delta)"
         }
     }
 
@@ -34,6 +42,7 @@ public enum ADBService: Equatable {
         case .screencap: return "screencap"
         case .swipe: return "swipe"
         case .keyevent: return "keyevent"
+        case .scroll: return "scroll"
         }
     }
 }

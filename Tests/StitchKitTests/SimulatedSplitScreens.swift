@@ -304,6 +304,16 @@ final class HalfSheetHeaderFooterScreen: ScrollingScreen, @unchecked Sendable {
         }
     }
 
+    func mouseScroll(x: Int, y: Int, vscroll: Int) async throws -> Bool {
+        lock.withLock {
+            guard !_closed, !_openedComposer, y >= listTop, y < listBottom else { return true }
+            let most = max(0, chat.content.height - (listBottom - listTop))
+            // 1 VSCROLL unit = 24px on this simulated display: positive scrolls up, negative down.
+            scrolledTarget = min(most, max(0, scrolledTarget - vscroll * 24))
+            return true
+        }
+    }
+
     private func draw() -> ScreenFrame {
         let list = chat.content
         let width = chat.width

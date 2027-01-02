@@ -29,4 +29,9 @@ public struct ADBScrollingScreen: ScrollingScreen {
         try await session.keyevent(code)
         return true
     }
+
+    public func mouseScroll(x: Int, y: Int, vscroll: Int) async throws -> Bool {
+        try await session.scroll(x: x, y: y, vscroll: vscroll)
+        return true
+    }
 }

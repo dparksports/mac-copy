@@ -9,10 +9,15 @@ public protocol ScrollingScreen: Sendable {
     /// Optional Android keyevent (`KEYCODE_MOVE_HOME` = 122, `KEYCODE_PAGE_UP` = 92).
     /// Returns `true` when the screen supports keyevents.
     func pressKey(_ code: Int) async throws -> Bool
+    /// Optional pointer-based mouse wheel scroll at `(x, y)` along `AXIS_VSCROLL`.
+    /// Positive `vscroll` scrolls up toward the beginning; negative scrolls down toward the end.
+    /// Returns `true` when the screen supports mouse wheel scrolling.
+    func mouseScroll(x: Int, y: Int, vscroll: Int) async throws -> Bool
 }
 
 public extension ScrollingScreen {
     func pressKey(_ code: Int) async throws -> Bool { false }
+    func mouseScroll(x: Int, y: Int, vscroll: Int) async throws -> Bool { false }
 }
 
 /// Why a capture ended before the screen's start. What was captured to that point is kept: a
@@ -153,6 +158,12 @@ public enum ScrollCapture {
             swipes = rewind.swipes
             if shouldStop() {
                 return Capture(images: [CapturedImage(png: rewind.topFrame.png(), width: rewind.topFrame.width, height: rewind.topFrame.height)])
+            }
+            if let vscrollCapture = try await captureDownWithVScroll(
+                screen, topFrame: rewind.topFrame, region: rewind.region,
+                swipesSoFar: swipes, options: options, shouldStop: shouldStop, onProgress: onProgress
+            ) {
+                return vscrollCapture
             }
             let mirror = MirroredScreen(wrapped: screen, height: rewind.topFrame.height)
             let flippedBand = (rewind.topFrame.height - rewind.region.bottom)..<(rewind.topFrame.height - rewind.region.top)
@@ -647,7 +658,28 @@ public enum ScrollCapture {
             return previous
         }
 
-        // 1. Try KEYCODE_MOVE_HOME (122): jumps straight to the top of RecyclerView/ScrollView
+        // 1. Try pointer-based mouse wheel VSCROLL (+50 = scroll UP toward beginning):
+        //    no keyboard focus required and no touch drag, so BottomSheetBehavior never closes.
+        var scrolledUp = false
+        let safeMidY = (safeTop + safeBottom) / 2
+        while swipes < options.maxRewindSwipes && !shouldStop() {
+            guard try await screen.mouseScroll(x: x, y: safeMidY, vscroll: 50) else { break }
+            let afterScroll = try await settle()
+            if samePicture(current, afterScroll, band: safeBand) {
+                if scrolledUp {
+                    return (afterScroll, lowest, swipes)
+                }
+                break
+            }
+            scrolledUp = true
+            current = afterScroll
+            swipes += 1
+        }
+        if scrolledUp {
+            return (current, lowest, swipes)
+        }
+
+        // 2. Try KEYCODE_MOVE_HOME (122): jumps straight to the top of RecyclerView/ScrollView
         //    with zero touch gesture.
         if !shouldStop(), try await screen.pressKey(122) {
             let afterHome = try await settle()
@@ -656,7 +688,7 @@ public enum ScrollCapture {
             }
         }
 
-        // 2. Try KEYCODE_PAGE_UP (92): walks up one page at a time without touching the sheet.
+        // 3. Try KEYCODE_PAGE_UP (92): walks up one page at a time without touching the sheet.
         var pagedUp = false
         while swipes < options.maxRewindSwipes && !shouldStop() {
             guard try await screen.pressKey(92) else { break }
@@ -675,7 +707,7 @@ public enum ScrollCapture {
             return (current, lowest, swipes)
         }
 
-        // 3. Fallback to safe-zone downward pulls when keyevents aren't supported or ignored.
+        // 4. Fallback to safe-zone downward pulls when keyevents aren't supported or ignored.
         while swipes < options.maxRewindSwipes && !shouldStop() {
             try await screen.swipe(x1: x, y1: safeTop, x2: x, y2: safeBottom, millis: 350)
             swipes += 1
@@ -686,6 +718,119 @@ public enum ScrollCapture {
             current = settled
         }
         return (current, lowest, swipes)
+    }
+
+    /// Captures from the top of the conversation down to the very end using calibrated
+    /// pointer-based `VSCROLL` steps (`vscroll < 0` scrolls down). Returns `nil` if the
+    /// screen does not support `mouseScroll` so the caller can fall back to `MirroredScreen`.
+    private static func captureDownWithVScroll(
+        _ screen: any ScrollingScreen,
+        topFrame: ScreenFrame,
+        region: ScreenLayout.Region,
+        swipesSoFar: Int,
+        options: Options,
+        shouldStop: @Sendable () -> Bool,
+        onProgress: @Sendable (Progress) -> Void
+    ) async throws -> Capture? {
+        let inset = max(16, region.height / 5)
+        let safeMidY = (region.top + inset + region.bottom - inset) / 2
+        let x = topFrame.width / 2
+        let mirror = MirroredScreen(wrapped: screen, height: topFrame.height)
+        let flippedRegion = (topFrame.height - region.bottom)..<(topFrame.height - region.top)
+
+        // Probe with a small downward VSCROLL (-3 units) to measure pixels-per-unit and
+        // trim stationary header/footer bars before stepping full pages.
+        let probeUnits = 3
+        guard try await screen.mouseScroll(x: x, y: safeMidY, vscroll: -probeUnits) else {
+            return nil
+        }
+        let flippedFirst = topFrame.flipped()
+        let layout = ScreenLayout(frame: flippedFirst)
+        let stitcher = ScrollStitcher(width: flippedFirst.width, height: flippedFirst.height)
+        stitcher.adopt(flippedRegion)
+        _ = stitcher.add(flippedFirst)
+        let fixedParts = FixedParts(baseline: flippedFirst, ignoringTop: layout.topBarRows, ignoringBottom: layout.bottomBarRows)
+
+        var stepCount = 1
+        let probeEnding = try await watch(
+            mirror, stitcher: stitcher, fixedParts: fixedParts, swipes: swipesSoFar + stepCount,
+            fixed: nil, options: options, shouldStop: shouldStop, onProgress: { progress in
+                onProgress(Progress(swipes: progress.swipes, screens: progress.screens, preview: progress.preview.flatMap { Self.flipped($0) ?? $0 }))
+            }
+        )
+        if probeEnding != nil || shouldStop() {
+            let flipped = try stitcher.finish().map { image -> CapturedImage in
+                let frame = try ScreenFrame(png: image.png)
+                return CapturedImage(png: frame.flipped().png(), width: frame.width, height: frame.height)
+            }
+            return Capture(images: flipped, ending: probeEnding)
+        }
+
+        // If VSCROLL,-3 moved nothing, fall back to MirroredScreen (swipe) rather than
+        // assuming a 1-screen chat when the display ignores mouseScroll.
+        guard stitcher.position < 0 else {
+            return nil
+        }
+
+        let afterProbe = try await screen.capture()
+        if let trimmed = movingBand(between: topFrame, and: afterProbe, within: region.top..<region.bottom) {
+            let flippedTrimmed = (topFrame.height - trimmed.upperBound)..<(topFrame.height - trimmed.lowerBound)
+            stitcher.adopt(flippedTrimmed)
+        }
+
+        // Calibrate pixels per VSCROLL unit from the probe, targeting ~70% of longestSafeStep
+        // per page so every frame keeps a ~30% overlap strip.
+        var pxPerUnit = max(8.0, Double(-stitcher.position) / Double(probeUnits))
+        var stillSteps = 0
+
+        while !shouldStop() {
+            if swipesSoFar + stepCount >= options.maxSwipes {
+                let flipped = try stitcher.finish().map { image -> CapturedImage in
+                    let frame = try ScreenFrame(png: image.png)
+                    return CapturedImage(png: frame.flipped().png(), width: frame.width, height: frame.height)
+                }
+                return Capture(images: flipped, ending: .limitReached)
+            }
+            let targetPixels = Double(stitcher.longestSafeStep) * 0.70
+            let units = max(1, Int((targetPixels / pxPerUnit).rounded()))
+            let beforePos = stitcher.position
+            _ = try await screen.mouseScroll(x: x, y: safeMidY, vscroll: -units)
+            stepCount += 1
+
+            let ending = try await watch(
+                mirror, stitcher: stitcher, fixedParts: fixedParts, swipes: swipesSoFar + stepCount,
+                fixed: (stitcher.bandTop - stitcher.topMargin)..<(stitcher.bandBottom + stitcher.bottomMargin),
+                options: options, shouldStop: shouldStop, onProgress: { progress in
+                    onProgress(Progress(swipes: progress.swipes, screens: progress.screens, preview: progress.preview.flatMap { Self.flipped($0) ?? $0 }))
+                }
+            )
+            if ending != nil || shouldStop() {
+                let flipped = try stitcher.finish().map { image -> CapturedImage in
+                    let frame = try ScreenFrame(png: image.png)
+                    return CapturedImage(png: frame.flipped().png(), width: frame.width, height: frame.height)
+                }
+                return Capture(images: flipped, ending: ending)
+            }
+            let movedPx = beforePos - stitcher.position
+            if movedPx > 0 {
+                stillSteps = 0
+                let observed = max(8.0, Double(movedPx) / Double(units))
+                pxPerUnit = pxPerUnit * 0.7 + observed * 0.3
+            } else {
+                stillSteps += 1
+                // Verify we truly reached the end of the chat with one confirmation step.
+                if stillSteps >= 2 {
+                    stitcher.settle()
+                    break
+                }
+            }
+        }
+
+        let flipped = try stitcher.finish().map { image -> CapturedImage in
+            let frame = try ScreenFrame(png: image.png)
+            return CapturedImage(png: frame.flipped().png(), width: frame.width, height: frame.height)
+        }
+        return Capture(images: flipped, ending: nil)
     }
 
     /// Estimates the exact scrolling rows within `region` by trimming unchanged top header

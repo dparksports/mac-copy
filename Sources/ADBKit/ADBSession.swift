@@ -152,6 +152,18 @@ public actor ADBSession {
         }
     }
 
+    /// Sends one pointer-based mouse wheel scroll at `(x, y)` along `AXIS_VSCROLL`.
+    public func scroll(x: Int, y: Int, vscroll: Int) async throws {
+        let reply = try await run { connection, cancellation in
+            try connection.run(.scroll(x: x, y: y, vscroll: vscroll), timeout: Self.commandTimeout, check: { try connection.checkActive(cancellation) })
+        }
+        if !reply.isEmpty,
+           let said = String(data: reply, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !said.isEmpty {
+            log.warning("adb", "The phone answered the scroll command: \(said.prefix(240))")
+        }
+    }
+
     /// Closes the connection and lets go of the phone's debug interface.
     public func close() async {
         guard isOpen else { return }
