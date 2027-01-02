@@ -111,6 +111,20 @@ public struct ScreenFrame: Sendable, Equatable {
         return Array(pixels[start..<end])
     }
 
+    /// The same picture, top-to-bottom.
+    public func flipped() -> ScreenFrame {
+        var turned = pixels
+        let stride = width * Self.bytesPerPixel
+        for y in 0..<height / 2 {
+            let top = y * stride
+            let bottom = (height - 1 - y) * stride
+            for i in 0..<stride {
+                turned.swapAt(top + i, bottom + i)
+            }
+        }
+        return ScreenFrame(width: width, height: height, pixels: turned)
+    }
+
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     private static func context(width: Int, height: Int, data: UnsafeMutableRawPointer?) -> CGContext? {

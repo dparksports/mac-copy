@@ -13,16 +13,27 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
     /// The rows of the screen the chat window covers.
     let windowTop = 210
     let windowBottom = 470
+    /// A window that rolls toward its start when pushed up: the newest message sits at the
+    /// window's top, the oldest at its bottom, and a downward pull only moves the window.
+    let inverted: Bool
     private let lock = NSLock()
     /// Row of the list shown at the top of the window. 0 is the oldest message.
     private var offset: Int
     private var target: Int
+    /// Inverted only: how far the window has rolled from its newest end, and where the
+    /// last push left it going — the list arrives there only as the capture looks, the
+    /// way a real list animates.
+    private var scrolled = 0
+    private var scrolledTarget = 0
     private var swipes = 0
+    private var down = 0
+    private var up = 0
     private var outside = 0
     private var captures = 0
 
-    init(_ chat: SimulatedConversation = SimulatedConversation(bubbles: 14)) {
+    init(_ chat: SimulatedConversation = SimulatedConversation(bubbles: 14), inverted: Bool = false) {
         self.chat = chat
+        self.inverted = inverted
         offset = max(0, chat.content.height - (windowBottom - windowTop))
         target = offset
     }
@@ -31,6 +42,18 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return swipes
+    }
+
+    var downSwipes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return down
+    }
+
+    var upSwipes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return up
     }
 
     /// Swipes that fell outside the window's own rows and did nothing.
@@ -46,6 +69,15 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
         return captures
     }
 
+    /// Inverted only: rolls the window away from its newest end before the capture starts.
+    func preRoll(_ rows: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        let most = max(0, chat.content.height - (windowBottom - windowTop))
+        scrolled = min(max(rows, 0), most)
+        scrolledTarget = scrolled
+    }
+
     // MARK: For a capture
 
     func capture() async throws -> ScreenFrame {
@@ -55,6 +87,9 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
         if offset != target {
             offset += (target - offset) / 2 + (target > offset ? 1 : -1)
         }
+        if scrolled != scrolledTarget {
+            scrolled += (scrolledTarget - scrolled) / 2 + (scrolledTarget > scrolled ? 1 : -1)
+        }
         return draw()
     }
 
@@ -63,6 +98,23 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
         defer { lock.unlock() }
         swipes += 1
         let drag = y2 - y1
+        // Outside the window's own rows, a finger does nothing, whichever way the window
+        // rolls: the page behind isn't the chat, and bars don't scroll.
+        guard y1 > windowTop + 8, y2 < windowBottom - 8 else {
+            outside += 1
+            return
+        }
+        if inverted {
+            if drag < 0 {
+                up += 1
+                // A push up rolls toward the start: the fling carries a quarter again.
+                let most = max(0, chat.content.height - (windowBottom - windowTop))
+                scrolledTarget = min(most, scrolledTarget - drag - (-drag) / 4)
+            } else {
+                down += 1
+            }
+            return
+        }
         // Outside the window's own rows, a finger does nothing: the page behind isn't the
         // chat, and bars don't scroll.
         guard y1 > windowTop + 8, y2 < windowBottom - 8, drag > 0 else {
@@ -107,10 +159,19 @@ final class SplitChatScreen: ScrollingScreen, @unchecked Sendable {
             context.saveGState()
             context.clip(to: CGRect(x: 0, y: windowTop, width: w, height: windowBottom - windowTop))
             fill(CGRect(x: 0, y: windowTop, width: w, height: windowBottom - windowTop), (0xEE, 0xE8, 0xDF))
-            let listTop = windowTop - CGFloat(offset)
-            context.translateBy(x: 0, y: listTop + CGFloat(list.height))
-            context.scaleBy(x: 1, y: -1)
-            context.draw(list.cgImage()!, in: CGRect(x: 0, y: 0, width: w, height: CGFloat(list.height)))
+            if inverted {
+                // Newest at the window's top, oldest at its bottom: the list drawn mirrored
+                // within the window, rolled down by `scrolled`.
+                let windowHeight = windowBottom - windowTop
+                context.translateBy(x: 0, y: windowTop + windowHeight)
+                context.scaleBy(x: 1, y: -1)
+                context.draw(list.cgImage()!, in: CGRect(x: 0, y: windowHeight - CGFloat(list.height - 1 - scrolled), width: w, height: CGFloat(list.height)))
+            } else {
+                let listTop = windowTop - CGFloat(offset)
+                context.translateBy(x: 0, y: listTop + CGFloat(list.height))
+                context.scaleBy(x: 1, y: -1)
+                context.draw(list.cgImage()!, in: CGRect(x: 0, y: 0, width: w, height: CGFloat(list.height)))
+            }
             context.restoreGState()
 
             // The window's own edges, as panes have, and the navigation bar below: flat,

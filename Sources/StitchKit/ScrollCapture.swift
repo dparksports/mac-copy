@@ -120,12 +120,67 @@ public enum ScrollCapture {
     /// stretch that could be the scrolling part gets one, low inside it, bottom one first.
     /// The moment one of them moves something, the measured band of the rows that moved is
     /// what every swipe after that follows, and the guesses are done with.
+    ///
+    /// Most chats scroll toward their start with a downward pull. Some windows — a chat in
+    /// a half-screen window over a page, say — scroll the other way, pushed up. If nothing
+    /// anywhere moved under the downward swipes, or the screen kept moving the wrong way,
+    /// the capture starts over mirrored: every frame it reads and every drag it sends is
+    /// flipped top-to-bottom, so a window that rolls up is an ordinary chat to the stitcher,
+    /// and the finished picture comes back flipped oldest-first.
     public static func run(
         screen: any ScrollingScreen,
         options: Options = Options(),
         shouldStop: @Sendable () -> Bool = { false },
         onProgress: @Sendable (Progress) -> Void = { _ in }
     ) async throws -> Capture {
+        var swipes = 0
+        let first = try await attempt(screen, mirrored: false, swipesSoFar: 0, options: options, shouldStop: shouldStop, onProgress: onProgress)
+        swipes = first.swipesUsed
+        switch first.outcome {
+        case .captured:
+            return first.capture
+        case .neverMoved, .inverted:
+            let second = try await attempt(
+                MirroredScreen(wrapped: screen, height: first.frameHeight), mirrored: true,
+                swipesSoFar: swipes, options: options, shouldStop: shouldStop, onProgress: onProgress
+            )
+            switch second.outcome {
+            case .captured:
+                var flipped: [CapturedImage] = []
+                for image in second.capture.images {
+                    let frame = try ScreenFrame(png: image.png)
+                    flipped.append(CapturedImage(png: frame.flipped().png(), width: frame.width, height: frame.height))
+                }
+                return Capture(images: flipped, ending: second.capture.ending, hint: second.capture.hint)
+            case .neverMoved, .inverted:
+                // Nothing moved either way. The picture stands; the one thing worth saying
+                // is that there may have been more that MacCopy's swiping couldn't reach.
+                // A mirrored picture comes back flipped oldest-first, like any other.
+                let keptIsMirrored = second.capture.images.count > first.capture.images.count
+                var images = (keptIsMirrored ? second : first).capture.images
+                if keptIsMirrored {
+                    images = try images.map { image in
+                        let frame = try ScreenFrame(png: image.png)
+                        return CapturedImage(png: frame.flipped().png(), width: frame.width, height: frame.height)
+                    }
+                }
+                let hint = Self.neverMovedHint
+                return Capture(images: images, ending: nil, hint: hint)
+            }
+        }
+    }
+
+    /// One capture attempt, in one direction. `mirrored` says the screen given here is
+    /// already the flipped view of the real one, so the pictures it builds come back that
+    /// way too.
+    private static func attempt(
+        _ screen: any ScrollingScreen,
+        mirrored: Bool,
+        swipesSoFar: Int,
+        options: Options,
+        shouldStop: @Sendable () -> Bool,
+        onProgress: @Sendable (Progress) -> Void
+    ) async throws -> (capture: Capture, outcome: AttemptOutcome, swipesUsed: Int, screens: Double, frameHeight: Int) {
         let started = Date()
         let first = try await screen.capture()
         if first.isBlank { throw StitchError.blank }
@@ -148,12 +203,12 @@ public enum ScrollCapture {
         // rows back off the count, so only the furthest count yet goes out.
         let furthest = Furthest()
         let report: @Sendable (Progress) -> Void = { progress in
-            onProgress(Progress(swipes: progress.swipes, screens: furthest.atLeast(progress.screens), preview: progress.preview))
+            onProgress(Progress(swipes: swipesSoFar + progress.swipes, screens: furthest.atLeast(progress.screens), preview: progress.preview.flatMap { mirrored ? Self.flipped($0) ?? $0 : $0 }))
         }
         var swipes = 0
         var stillSwipes = 0
+        var backward = 0
         var ending: CaptureEnding?
-        var hint: String?
         // Discovery: the stretches of the first frame that could be scrolling, the lowest
         // first — the part of a screen a thumb actually scrolls is usually the lowest pane,
         // and a drag kept inside one is never cancelled at a window's edge.
@@ -186,13 +241,12 @@ public enum ScrollCapture {
                 stitcher.adopt(first.height / 10 ..< first.height * 9 / 10)
                 drag = bandDrag(for: stitcher)
             } else {
-                // Every guess has been swiped and none moved the screen: either it is at
-                // rest — the whole conversation fits what was captured — or the swiping
-                // can't reach the part that scrolls. Either way the picture stands; the
-                // difference is only worth saying, not guessing at.
+                // Every guess has been swiped and none moved the screen: either the whole
+                // conversation fits what was captured, or the swiping can't reach the part
+                // that scrolls — or the window scrolls the other way, which whoever called
+                // this tries next. The picture so far stands.
                 stitcher.settle()
-                hint = Self.neverMovedHint
-                break
+                return (Capture(images: stitcher.finish(), ending: nil), .neverMoved, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height)
             }
             try await screen.swipe(x1: drag.x, y1: drag.start, x2: drag.x, y2: drag.end, millis: options.swipeMillis)
             swipes += 1
@@ -202,15 +256,27 @@ public enum ScrollCapture {
             // scrolling part and flip as the screen goes past an end, and none of that is
             // the screen being taken over.
             ending = try await watch(
-                screen, stitcher: stitcher, fixedParts: fixedParts, swipes: swipes,
+                screen, stitcher: stitcher, fixedParts: fixedParts, swipes: swipesSoFar + swipes,
                 fixed: moved ? (stitcher.bandTop - stitcher.topMargin)..<(stitcher.bandBottom + stitcher.bottomMargin) : nil,
                 options: options, shouldStop: shouldStop, onProgress: report
             )
             if ending != nil || shouldStop() { break }
-            if stitcher.position != position {
-                // Something scrolled: from here the measured band is what every swipe follows.
+            if stitcher.position < position {
+                // Something scrolled, toward the start: from here the measured band is what
+                // every swipe follows.
                 moved = true
                 stillSwipes = 0
+                backward = 0
+            } else if stitcher.position > position, !moved {
+                // The screen moved, but the wrong way: newer content came into view. Once
+                // is a spring-back; without anything having advanced yet, a window that
+                // rolls toward its start the other way — whoever called this tries the
+                // mirror next.
+                backward += 1
+                stillSwipes = 0
+                if backward >= 2 {
+                    return (Capture(images: stitcher.finish(), ending: nil), .inverted, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height)
+                }
             } else {
                 // A swipe that moved nothing: the top, or the earlier messages are still
                 // loading, or a pane that doesn't scroll. In doubt, give them a moment
@@ -225,10 +291,46 @@ public enum ScrollCapture {
                 try await Task.sleep(for: .milliseconds(1500))
             }
         }
-        if let hint {
-            onProgress(Progress(swipes: swipes, screens: furthest.atLeast(stitcher.screens), preview: stitcher.preview(maxHeight: 320), hint: hint))
+        // Here only endings and stillness break the loop: whatever stopped it said its last
+        // word, and the capture is final either way.
+        let capture = Capture(images: stitcher.finish(), ending: ending, hint: nil)
+        return (capture, .captured, swipesSoFar + swipes, furthest.atLeast(stitcher.screens), first.height)
+    }
+
+    private enum AttemptOutcome {
+        case captured
+        case neverMoved
+        case inverted
+    }
+
+    /// A screen seen through a mirror: frames come back flipped top-to-bottom, and a drag
+    /// sent down the mirror goes up the real screen. A window that rolls toward its start
+    /// when pushed up is then an ordinary chat to the stitcher.
+    private struct MirroredScreen: ScrollingScreen {
+        let wrapped: any ScrollingScreen
+        let height: Int
+
+        func capture() async throws -> ScreenFrame {
+            try await wrapped.capture().flipped()
         }
-        return Capture(images: stitcher.finish(), ending: ending, hint: hint)
+
+        func swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int) async throws {
+            try await wrapped.swipe(x1: x1, y1: height - y1, x2: x2, y2: height - y2, millis: millis)
+        }
+    }
+
+    /// A picture small enough to report, flipped top-to-bottom, as the mirrored attempt's
+    /// live preview.
+    private static func flipped(_ image: CGImage) -> CGImage? {
+        guard let context = CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.translateBy(x: 0, y: CGFloat(image.height))
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 
     /// The person scrolls; MacCopy only watches. Nothing is ever sent to the phone but the

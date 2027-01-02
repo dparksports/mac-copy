@@ -49,8 +49,8 @@ import Testing
         #expect(match.wrong.isEmpty)
         #expect(match.startsAt + picture.height >= chat.content.height - 16)
         // A swipe inside the first frame's one guess, then one down the middle of the
-        // screen, and no more: nothing moved in either.
-        #expect(screen.swipeCount == 2)
+        // screen, then both again pushed the other way: nothing moved in any of them.
+        #expect(screen.swipeCount == 4)
     }
 
     @Test func stoppingGivesWhatWasCapturedSoFar() async throws {
@@ -180,8 +180,49 @@ import Testing
         #expect(capture.ending == nil)
         #expect(capture.hint == ScrollCapture.neverMovedHint)
         #expect(capture.images.count == 1)
-        // The first frame's guesses each got their swipe, then the middle of the screen.
-        #expect(screen.swipeCount == 2)
+        // The first frame's guesses each got their swipe, then the middle of the screen,
+        // then the whole sweep pushed the other way before giving up.
+        #expect(screen.swipeCount == 4)
+    }
+
+    @Test func aWindowThatRollsTowardItsStartWhenPushedUpIsCapturedMirrored() async throws {
+        // Newest at the window's top: a pull does nothing to the list, only a push up
+        // rolls toward the start. The capture tries pulling first, finds nothing, and
+        // starts over mirrored.
+        let screen = SplitChatScreen(SimulatedConversation(bubbles: 14), inverted: true)
+        let chat = screen.chat
+
+        let capture = try await ScrollCapture.run(screen: screen)
+
+        #expect(capture.ending == nil)
+        #expect(capture.hint == nil)
+        #expect(screen.downSwipes > 0, "the usual way was really tried first")
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        #expect(picture.height > 520)
+        // Oldest at the top of the finished picture, all the conversation's rows the
+        // window's own.
+        let match = check(picture, against: chat, covered: 64)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count), starting at \(match.startsAt)")
+        #expect(match.startsAt < 16)
+        #expect(match.startsAt + picture.height >= chat.content.height - 16)
+    }
+
+    @Test func aWindowAlreadyRolledPartwayIsFlippedWhenItMovesTheWrongWay() async throws {
+        let screen = SplitChatScreen(SimulatedConversation(bubbles: 14), inverted: true)
+        screen.preRoll(300)
+        let chat = screen.chat
+
+        let capture = try await ScrollCapture.run(screen: screen)
+
+        // Away from the end, a pull really moves it — toward newer content, which the
+        // stitcher reports as backwards. Two in a row and the capture flips to the mirror.
+        #expect(capture.ending == nil)
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        let match = check(picture, against: chat, covered: 64)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count), starting at \(match.startsAt)")
+        #expect(match.startsAt + picture.height >= chat.content.height - 16)
     }
 
     // MARK: Guided mode — the person scrolls, MacCopy only watches
