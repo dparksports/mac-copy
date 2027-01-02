@@ -159,90 +159,57 @@ struct AppWindow: View {
         )
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                Button {
-                    Task { await model.goUp() }
-                } label: {
-                    Label("Enclosing Folder", systemImage: "chevron.up")
-                }
-                .disabled(model.path.isEmpty || !model.diagnosis.isReady)
-                .help("Go to the enclosing folder (⌘↑)")
-            }
-
-            ToolbarItem(placement: .principal) {
-                Picker("View", selection: Binding(get: { ui.viewStyle }, set: { ui.viewStyle = $0 })) {
-                    ForEach(BrowserViewStyle.allCases, id: \.self) { style in
-                        Label(style.label, systemImage: style.icon).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .help("Switch between icon grid and detail list (⌘1 / ⌘2)")
-            }
-
-            ToolbarItemGroup(placement: .primaryAction) {
                 if model.isListing {
                     ProgressView()
                         .controlSize(.small)
                         .help("Reading folder…")
                 }
 
-                Button {
-                    Task { await model.scanForNewPhotos() }
-                } label: {
-                    Label("Import New Photos", systemImage: "photo.on.rectangle.angled")
-                }
-                .disabled(!model.diagnosis.isReady || model.isScanningForNewPhotos)
-                .help("Copy photos and videos that haven't been brought over before (⌘I)")
-
-                if !model.queueItems.isEmpty {
-                    TransfersToolbarButton(model: model, ui: ui)
-                }
-
-                Menu {
-                    Button(AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name)) {
-                        Task { await model.downloadViaPanel() }
+                if model.diagnosis.isReady {
+                    ForEach(model.places) { place in
+                        Button {
+                            openPlaceFromTopBar(place)
+                        } label: {
+                            Label(place.name, systemImage: place.icon)
+                        }
+                        .tint(ui.sidebarSelection == .place(place.category) ? Color.accentColor : nil)
+                        .contextMenu {
+                            Button("Open") { openPlaceFromTopBar(place) }
+                            Button("Save Everything in “\(place.name)”…") {
+                                Task { await model.downloadPlaceViaPanel(place) }
+                            }
+                            Divider()
+                            Button("Choose Folder…") {
+                                Task { await model.beginFolderPicker(for: place.category) }
+                            }
+                        }
                     }
-                    Button("Upload Files…") {
-                        Task { await model.uploadViaPanel() }
-                    }
-                } label: {
-                    Label("Transfer", systemImage: "arrow.up.arrow.down.circle")
-                }
-                .disabled(!model.diagnosis.isReady)
-                .help("Save selected files or upload files to the phone")
 
-                Button {
-                    Task { await model.refresh() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                    Button {
+                        ui.sidebarSelection = .allFolders
+                        if model.browseMode != .advanced {
+                            model.browseMode = .advanced
+                            ui.viewStyle = .list
+                        }
+                    } label: {
+                        Label("All Folders", systemImage: "folder")
+                    }
+                    .tint(ui.sidebarSelection == .allFolders ? Color.accentColor : nil)
                 }
-                .disabled(!model.diagnosis.isReady)
-                .help("Read the current folder again (⌘R)")
+            }
 
-                Menu {
-                    Button("Screenshot") {
-                        Task { await model.screenCapture.takeScreenshot() }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if model.diagnosis.isReady && model.storages.count > 1 {
+                    Picker("Storage", selection: Binding(
+                        get: { model.selectedStorage ?? model.storages.first?.id },
+                        set: { if let id = $0 { Task { await model.selectStorage(id) } } }
+                    )) {
+                        ForEach(model.storages) { storage in
+                            Text(storage.description).tag(storage.id)
+                        }
                     }
-                    .disabled(model.screenCapture.isBusy)
-                    Button("Scrolling Screenshot…") {
-                        Task { await model.screenCapture.captureScrollingScreen() }
-                    }
-                    .disabled(model.screenCapture.isBusy)
-                    Button("Scrolling Screenshot (you scroll)…") {
-                        Task { await model.screenCapture.captureScrollingScreenGuided() }
-                    }
-                    .disabled(model.screenCapture.isBusy)
-                } label: {
-                    Label("Screenshot", systemImage: "camera.viewfinder")
+                    .labelsHidden()
                 }
-                .help("A picture of the phone's screen, a whole conversation, or one you scroll yourself")
-
-                Button {
-                    model.showingDiagnostics = true
-                } label: {
-                    Label("Diagnostics", systemImage: "stethoscope")
-                }
-                .help("Export a redacted diagnostics report")
             }
         }
         .onChange(of: model.diagnosis.isReady) { _, ready in
@@ -303,6 +270,17 @@ struct AppWindow: View {
         }
     }
 
+    private func openPlaceFromTopBar(_ place: PhonePlace) {
+        ui.sidebarSelection = .place(place.category)
+        model.browseMode = .simple
+        if place.category == .photos || place.category == .screenshots {
+            ui.viewStyle = .grid
+        } else {
+            ui.viewStyle = .list
+        }
+        Task { await model.openPlace(place) }
+    }
+
     private var windowTitle: String {
         if let name = model.link.device?.name, !name.isEmpty {
             return name
@@ -329,7 +307,7 @@ struct PhoneSidebar: View {
     var ui: BrowserUIState
 
     var body: some View {
-        List(selection: Binding(get: { ui.sidebarSelection }, set: { ui.sidebarSelection = $0 })) {
+        List {
             Section("Device") {
                 HStack(spacing: 8) {
                     Circle()
@@ -346,71 +324,103 @@ struct PhoneSidebar: View {
                     }
                 }
                 .padding(.vertical, 2)
+            }
 
-                if model.diagnosis.isReady && model.storages.count > 1 {
-                    Picker("Storage", selection: Binding(
-                        get: { model.selectedStorage ?? model.storages.first?.id },
-                        set: { if let id = $0 { Task { await model.selectStorage(id) } } }
-                    )) {
-                        ForEach(model.storages) { storage in
-                            Text(storage.description).tag(storage.id)
-                        }
+            Section("Navigation & View") {
+                Button {
+                    Task { await model.goUp() }
+                } label: {
+                    Label("Enclosing Folder", systemImage: "chevron.up")
+                }
+                .buttonStyle(.plain)
+                .disabled(model.path.isEmpty || !model.diagnosis.isReady)
+
+                Picker("View", selection: Binding(get: { ui.viewStyle }, set: { ui.viewStyle = $0 })) {
+                    ForEach(BrowserViewStyle.allCases, id: \.self) { style in
+                        Label(style.label, systemImage: style.icon).tag(style)
                     }
-                    .labelsHidden()
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                Button {
+                    Task { await model.refresh() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.diagnosis.isReady)
+            }
+
+            Section("Transfer") {
+                Button {
+                    Task { await model.scanForNewPhotos() }
+                } label: {
+                    Label("Import New Photos", systemImage: "photo.on.rectangle.angled")
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.diagnosis.isReady || model.isScanningForNewPhotos)
+
+                Button {
+                    Task { await model.downloadViaPanel() }
+                } label: {
+                    Label(
+                        AppModel.saveMenuTitle(count: model.selection.count, firstName: model.selectedEntries.first?.name),
+                        systemImage: "arrow.down.circle"
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.diagnosis.isReady)
+
+                Button {
+                    Task { await model.uploadViaPanel() }
+                } label: {
+                    Label("Upload Files…", systemImage: "arrow.up.circle")
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.diagnosis.isReady)
+
+                if !model.queueItems.isEmpty {
+                    TransfersToolbarButton(model: model, ui: ui)
                 }
             }
 
-            if model.diagnosis.isReady {
-                if !model.places.isEmpty {
-                    Section("Places") {
-                        ForEach(model.places) { place in
-                            Label(place.name, systemImage: place.icon)
-                                .tag(SidebarItem.place(place.category))
-                                .contextMenu {
-                                    Button("Open") { openPlace(place) }
-                                    Button("Save Everything in “\(place.name)”…") {
-                                        Task { await model.downloadPlaceViaPanel(place) }
-                                    }
-                                    Divider()
-                                    Button("Choose Folder…") {
-                                        Task { await model.beginFolderPicker(for: place.category) }
-                                    }
-                                }
-                        }
-                    }
+            Section("Screenshot") {
+                Button {
+                    Task { await model.screenCapture.takeScreenshot() }
+                } label: {
+                    Label("Screenshot", systemImage: "camera.viewfinder")
                 }
+                .buttonStyle(.plain)
+                .disabled(model.screenCapture.isBusy)
 
-                Section("Browse") {
-                    Label("All Folders", systemImage: "folder")
-                        .tag(SidebarItem.allFolders)
+                Button {
+                    Task { await model.screenCapture.captureScrollingScreen() }
+                } label: {
+                    Label("Scrolling Screenshot…", systemImage: "scroll")
                 }
+                .buttonStyle(.plain)
+                .disabled(model.screenCapture.isBusy)
+
+                Button {
+                    Task { await model.screenCapture.captureScrollingScreenGuided() }
+                } label: {
+                    Label("Scrolling Screenshot (you scroll)…", systemImage: "hand.draw")
+                }
+                .buttonStyle(.plain)
+                .disabled(model.screenCapture.isBusy)
+            }
+
+            Section("Support") {
+                Button {
+                    model.showingDiagnostics = true
+                } label: {
+                    Label("Diagnostics", systemImage: "stethoscope")
+                }
+                .buttonStyle(.plain)
             }
         }
         .listStyle(.sidebar)
-        .onChange(of: ui.sidebarSelection) { _, item in
-            guard let item, model.diagnosis.isReady else { return }
-            switch item {
-            case .place(let category):
-                if let place = model.places.first(where: { $0.category == category }) {
-                    openPlace(place)
-                }
-            case .allFolders:
-                if model.browseMode != .advanced {
-                    model.browseMode = .advanced
-                    ui.viewStyle = .list
-                }
-            }
-        }
-    }
-
-    private func openPlace(_ place: PhonePlace) {
-        model.browseMode = .simple
-        if place.category == .photos || place.category == .screenshots {
-            ui.viewStyle = .grid
-        } else {
-            ui.viewStyle = .list
-        }
-        Task { await model.openPlace(place) }
     }
 
     private var statusColor: Color {

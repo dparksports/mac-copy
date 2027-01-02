@@ -53,8 +53,9 @@ public enum ScrollCapture {
         /// Give up after this many swipes, or this long, whichever comes first.
         public var maxSwipes = 400
         public var maxSeconds: TimeInterval = 600
-        /// How long one drag takes. Slow enough that the screen doesn't fly past.
-        public var swipeMillis = 800
+        /// How long one drag takes. Slow enough that Android doesn't fling past the stitcher's
+        /// safe overlap window.
+        public var swipeMillis = 1100
         /// How long to watch the screen after a swipe before giving up on its frames coming
         /// to look alike. Only for screens that never stop changing, such as one with a video
         /// playing in it: normally two frames the same end the watch long before.
@@ -491,17 +492,14 @@ public enum ScrollCapture {
     /// What the progress says while frames are being refused.
     public static let tooFastHint = "The screen is moving faster than the capture can follow. Scroll a little slower, or scroll back a little."
 
-    /// The finger's path once the scrolling part is known: down the middle of it, from a
-    /// tenth of the way in to a third of the screen further down, dragging the content
-    /// toward its older end.
+    /// The finger's path once the scrolling part is known: a full-window drag down the
+    /// scrolling band, kept within three quarters of `longestSafeStep` so even a 25% fling
+    /// stays inside the overlap window and never triggers `.lostTrack`.
     private static func bandDrag(for stitcher: ScrollStitcher) -> (x: Int, start: Int, end: Int) {
-        let start = stitcher.bandTop + stitcher.bandHeight / 10
-        // The fling after the finger lifts carries the screen on by about a quarter again, and
-        // frames arrive a few times a second, so the drag is kept within two thirds of what
-        // the stitcher can follow.
-        let reach = stitcher.longestSafeStep * 2 / 3
-        let room = stitcher.bandBottom - start - stitcher.bandHeight / 10
-        let distance = max(40, min(stitcher.height * 35 / 100, reach, room))
+        let start = stitcher.bandTop + stitcher.bandHeight / 12
+        let reach = stitcher.longestSafeStep * 3 / 4
+        let room = stitcher.bandBottom - start - stitcher.bandHeight / 12
+        let distance = max(40, min(reach, room))
         return (stitcher.width / 2, start, start + distance)
     }
 
