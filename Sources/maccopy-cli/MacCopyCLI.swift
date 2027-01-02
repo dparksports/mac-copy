@@ -14,7 +14,8 @@ import TransferKit
 ///     maccopy pull <path>... [--to DIR]  Copy files or folders from the phone to this Mac
 ///     maccopy push <file>... <folder>    Copy files or folders onto the phone
 ///     maccopy screenshot [--to FILE]     A picture of the phone's screen, as it is now
-///     maccopy capture-scroll [--to F]    The whole of what's on the screen, back to its start
+///     maccopy capture-scroll [--to F]    The whole of what's on the screen, back to its start;
+///                                        with --watch, you scroll and MacCopy only watches
 ///     maccopy diagnostics [--output F]   A report to send when something isn't working
 ///     maccopy demo <command>             The same commands against a simulated phone
 ///     maccopy help
@@ -352,18 +353,26 @@ struct MacCopyCLI {
     }
 
     /// The whole of what's on the phone's screen, from the newest to the start of it, by
-    /// swiping until the screen has nothing older to show.
+    /// swiping until the screen has nothing older to show — or, with `--watch`, following
+    /// while the person scrolls the phone themselves, nothing tapped.
     static func captureScroll(_ arguments: Arguments, source: Source = .attached, log: DiagnosticsLog) async throws {
         // The first Ctrl-C asks for the capture to stop and save what it has; a second stops it now.
         let interrupts = Interrupts()
         let progress = ProgressPrinter()
+        let watch = arguments.flag("watch")
         try await withDebugScreen(arguments, source: source, log: log) { screen, via in
-            fputs("Swiping toward the start of what's on the screen. Leave the phone alone; Ctrl-C stops and saves what's captured.\n", stderr)
-            let capture = try await ScrollCapture.run(
-                screen: screen,
-                shouldStop: { interrupts.asked },
-                onProgress: { progress.show("  swiping  \($0.swipes) swipe\($0.swipes == 1 ? "" : "s")  \(String(format: "%.1f", $0.screens)) screen\($0.screens < 2 ? "" : "s")") }
-            )
+            if watch {
+                fputs("Scroll the chat upward on the phone yourself; MacCopy only watches and joins. Ctrl-C stops and saves what's captured.\n", stderr)
+            } else {
+                fputs("Swiping toward the start of what's on the screen. Leave the phone alone; Ctrl-C stops and saves what's captured.\n", stderr)
+            }
+            let capture = try await watch
+                ? ScrollCapture.watchOnly(screen: screen, shouldStop: { interrupts.asked }, onProgress: { progress.show(watchingLine($0)) })
+                : ScrollCapture.run(
+                    screen: screen,
+                    shouldStop: { interrupts.asked },
+                    onProgress: { progress.show("  swiping  \($0.swipes) swipe\($0.swipes == 1 ? "" : "s")  \(String(format: "%.1f", $0.screens)) screen\($0.screens < 2 ? "" : "s")") }
+                )
             progress.clear()
             let urls = try destinations(for: capture.images.count, kind: "Scrolling capture", arguments: arguments)
             for (image, url) in zip(capture.images, urls) {
@@ -392,6 +401,13 @@ struct MacCopyCLI {
     static func adbHint(after ending: CaptureEnding?, via: OpenedVia) -> String? {
         guard ending == .screenChanged, case .builtIn(remembered: false) = via else { return nil }
         return "If what came up was the \"Allow USB debugging?\" box again, the adb command can read the screen without it: `maccopy capture-scroll --adb`."
+    }
+
+    /// The progress line of a guided capture: what's been gathered, and, when frames are
+    /// being refused, what the person scrolling can do about it.
+    static func watchingLine(_ progress: ScrollCapture.Progress) -> String {
+        let screens = "\(String(format: "%.1f", progress.screens)) screen\(progress.screens < 2 ? "" : "s")"
+        return "  following  \(screens)\(progress.hint == nil ? "" : "  (scrolling too fast)")"
     }
 
     // MARK: The phone's screen
@@ -560,9 +576,12 @@ struct MacCopyCLI {
           rm <path>...                Remove files or folders from the phone. These two are the
                                       only commands that write to the phone.
           screenshot [--to FILE]     A picture of the phone's screen, as it is now
-          capture-scroll [--to FILE] The whole of what's on the screen, back to its start: a
+          capture-scroll [--to FILE] [--watch]
+                                      The whole of what's on the screen, back to its start: a
                                       conversation, a page, a document. Swipes to get there, and
                                       stops at once if anything else comes up on the screen.
+                                      With --watch, nothing is swiped: you scroll the phone
+                                      yourself and MacCopy joins what you scroll past.
           diagnostics [--output FILE] A report to send when something isn't working
           demo list|pull|push|screenshot|capture-scroll
                                       The same, against a simulated phone
@@ -582,6 +601,9 @@ struct MacCopyCLI {
                                   look in the usual places. Without it, MacCopy's own stack goes
                                   first and the adb command takes over by itself if the phone
                                   keeps asking to be allowed.
+          --watch                 capture-scroll only: you scroll the chat on the phone, MacCopy
+                                  screenshots as you go and joins them. Nothing is tapped on
+                                  the phone in this mode.
           --verbose               Show what's said to the phone, on standard error
 
         Examples:
@@ -597,7 +619,8 @@ struct MacCopyCLI {
 
         Screenshots need USB debugging switched on the phone, in Developer options, and the
         phone's one-time Allow for this Mac. Nothing in these two commands writes to the phone;
-        capture-scroll swipes the screen, down its middle, and nothing else. A phone that keeps
+        capture-scroll swipes the screen, down its middle, and nothing else — and with --watch
+        it doesn't even do that: you scroll, MacCopy only watches. A phone that keeps
         asking to be allowed even with "Always allow" ticked is read with the adb command
         instead: `--adb` asks for it by name, and without it MacCopy switches on its own.
         """)
@@ -605,7 +628,7 @@ struct MacCopyCLI {
 
     // MARK: Helpers
 
-    static let version = "2027.01.01.4"
+    static let version = "2027.01.01.5"
 
     private static func announce(_ session: PhoneSession, source: Source) {
         if case .simulated = source { return }

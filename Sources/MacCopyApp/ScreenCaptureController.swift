@@ -67,6 +67,10 @@ public final class ScreenCaptureController {
     public private(set) var savedTo: [URL] = []
     /// What the phone's screen was opened through, for the capture sheet to say.
     public private(set) var via: OpenedVia?
+    /// Whether the capture under way is a guided one: the person scrolls, MacCopy watches.
+    public private(set) var isGuided = false
+    /// What the person scrolling could do differently, from the guided capture.
+    public private(set) var hint: String?
 
     private let source: ScreenSource
     private let log: DiagnosticsLog
@@ -98,7 +102,7 @@ public final class ScreenCaptureController {
 
     /// One picture of the screen as it is now.
     public func takeScreenshot() async {
-        await run(scrolling: false) { screen, _ in
+        await run(scrolling: false, guided: false) { screen, _ in
             let image = try await ScrollCapture.screenshot(of: screen)
             return ([image], nil)
         }
@@ -108,8 +112,19 @@ public final class ScreenCaptureController {
     /// messages and watches, until two swipes in a row move nothing or `stop` is called.
     public func captureScrollingScreen() async {
         let stopAsked = self.stopAsked
-        await run(scrolling: true) { screen, report in
+        await run(scrolling: true, guided: false) { screen, report in
             let capture = try await ScrollCapture.run(screen: screen, shouldStop: { stopAsked.isSet }, onProgress: report)
+            return (capture.images, capture.ending)
+        }
+    }
+
+    /// The same picture, gathered the other way: the person scrolls the chat on the phone
+    /// themselves, and MacCopy only watches. Nothing is tapped on the phone in this mode —
+    /// the only thing sent to it is the screencap.
+    public func captureScrollingScreenGuided() async {
+        let stopAsked = self.stopAsked
+        await run(scrolling: true, guided: true) { screen, report in
+            let capture = try await ScrollCapture.watchOnly(screen: screen, shouldStop: { stopAsked.isSet }, onProgress: report)
             return (capture.images, capture.ending)
         }
     }
@@ -158,6 +173,7 @@ public final class ScreenCaptureController {
     /// closes it again. What comes of it is shown unless the sheet was closed meanwhile.
     private func run(
         scrolling: Bool,
+        guided: Bool,
         _ capture: @escaping @Sendable (any ScrollingScreen, _ report: @escaping @Sendable (ScrollCapture.Progress) -> Void) async throws -> (images: [CapturedImage], ending: CaptureEnding?)
     ) async {
         guard !isBusy else { return }
@@ -166,6 +182,8 @@ public final class ScreenCaptureController {
         givenUp = false
         generation += 1
         isScrolling = scrolling
+        isGuided = guided
+        hint = nil
         images = []
         ending = nil
         wasStopped = false
@@ -220,7 +238,14 @@ public final class ScreenCaptureController {
             self.via = via
             self.phase = .done
             let rows = images.reduce(0) { $0 + $1.height }
-            log.info("screen", scrolling ? "Scrolling capture: \(swipes) swipes, \(rows) rows\(ending == nil ? "" : ", ended early: \(ending?.message ?? "")")" : "Screenshot \(images.first?.width ?? 0)×\(images.first?.height ?? 0)")
+            switch (guided, scrolling) {
+            case (true, _):
+                log.info("screen", "Guided capture: \(rows) rows\(ending == nil ? "" : ", ended early: \(ending?.message ?? "")")")
+            case (false, true):
+                log.info("screen", "Scrolling capture: \(swipes) swipes, \(rows) rows\(ending == nil ? "" : ", ended early: \(ending?.message ?? "")")")
+            case (false, false):
+                log.info("screen", "Screenshot \(images.first?.width ?? 0)×\(images.first?.height ?? 0)")
+            }
         case .failure(let error):
             self.failure = Self.failure(from: error)
             self.phase = .failed
@@ -255,6 +280,7 @@ public final class ScreenCaptureController {
         guard generation == self.generation, !givenUp, isBusy else { return }
         swipes = progress.swipes
         screens = progress.screens
+        hint = progress.hint
         if let image = progress.preview {
             preview = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
         }
@@ -271,6 +297,8 @@ public final class ScreenCaptureController {
         failure = nil
         savedTo = []
         via = nil
+        isGuided = false
+        hint = nil
         givenUp = false
     }
 

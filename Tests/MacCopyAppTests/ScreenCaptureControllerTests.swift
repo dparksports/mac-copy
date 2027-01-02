@@ -123,6 +123,35 @@ import StitchKit
         #expect(!controller.hasPicture)
     }
 
+    @Test func aGuidedCaptureFollowsTheHandAndEndsByItself() async throws {
+        let screen = SimulatedChatScreen(SimulatedConversation(bubbles: 14))
+        let controller = controller(showing: screen)
+        let capture = Task { await controller.captureScrollingScreenGuided() }
+        #expect(await eventually(timeout: 60) { controller.phase == .scrolling })
+        // The person scrolls by hand, then stops; the capture finishes a moment later by
+        // itself. Paced like a thumb: a pull, then wait for the list to arrive.
+        let scroller = Task.detached {
+            while screen.chat.offset > 104, !Task.isCancelled {
+                screen.drag(x1: screen.chat.width / 2, y1: 400, x2: screen.chat.width / 2, y2: 500, millis: 150)
+                // A drag of 100 carries a fling a quarter of itself again; the list gets
+                // there only as the capture looks, so waiting for the exact place paces
+                // the hand to the capture, whatever speed it runs at.
+                let target = max(0, screen.chat.offset - 125)
+                while !Task.isCancelled, screen.chat.offset != target {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+        }
+
+        await capture.value
+        scroller.cancel()
+
+        #expect(controller.phase == .done)
+        #expect(controller.isGuided)
+        #expect(controller.hasPicture && controller.images.count == 1)
+        #expect(controller.via == .builtIn(remembered: true))
+    }
+
     @Test func aPhoneThatKeepsAskingIsReadWithTheAdbCommandAfterTwoTries() async {
         // The built-in stack is turned away twice — the phone keeps showing its Allow box and
         // never remembers the answer — and the third capture goes to the adb command, which

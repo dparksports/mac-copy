@@ -100,6 +100,11 @@ import StitchKit
         #expect(arguments([]).option("adb") == nil && !arguments([]).flag("adb"))
     }
 
+    @Test func theWatchFlagChoosesGuidedCapture() {
+        #expect(arguments(["--watch"]).flag("watch"))
+        #expect(!arguments([]).flag("watch"))
+    }
+
     @Test func theAdbHintIsSaidWhenTheAllowBoxProbablyCameUpAgain() {
         // Something came up, and this connection had needed the Allow box: quite probably
         // the box again, and that's worth saying.

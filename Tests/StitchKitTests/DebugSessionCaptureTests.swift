@@ -81,6 +81,38 @@ import Testing
         #expect(phone.commandsRun.filter { $0.hasPrefix("exec:input swipe") }.count == screen.swipeCount)
     }
 
+    @Test func aGuidedCaptureAsksThePhoneForNothingButTheScreen() async throws {
+        let screen = SimulatedChatScreen(SimulatedConversation(bubbles: 14))
+        let (session, phone, folder) = try await openSession(to: screen)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var options = ScrollCapture.Options()
+        options.stillSeconds = 0.3
+        // The person scrolls by hand — on the phone, never through the cable — a pull at a
+        // time, waiting for the list to arrive before pulling again.
+        let scroller = Task.detached {
+            while screen.chat.offset > 104, !Task.isCancelled {
+                screen.drag(x1: screen.chat.width / 2, y1: 400, x2: screen.chat.width / 2, y2: 500, millis: 150)
+                // A drag of 100 carries a fling a quarter of itself again; the list gets
+                // there only as the capture looks, so waiting for the exact place paces
+                // the hand to the capture, whatever speed it runs at.
+                let target = max(0, screen.chat.offset - 125)
+                while !Task.isCancelled, screen.chat.offset != target {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+        }
+
+        let capture = try await ScrollCapture.watchOnly(screen: ADBScrollingScreen(session: session), options: options)
+        scroller.cancel()
+        await session.close()
+
+        #expect(capture.ending == nil)
+        // Every command over the cable was a screencap: not one swipe crossed it — the hand
+        // on the phone never travels as a command.
+        #expect(phone.commandsRun.allSatisfy { $0.hasPrefix("exec:screencap") })
+        #expect(phone.commandsRun.count == screen.captures)
+    }
+
     @Test func aPhoneWithNothingToSayAboutTheScreenIsReportedNotHungOn() async throws {
         // A phone whose screencap fails: the capture ends with what it has, which here is nothing.
         let screen = SimulatedChatScreen()

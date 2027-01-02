@@ -95,6 +95,11 @@ struct MacCopyMain: App {
                     Task { await model.screenCapture.captureScrollingScreen() }
                 }
                 .disabled(model.screenCapture.isBusy)
+
+                Button("Scrolling Screenshot (you scroll)…") {
+                    Task { await model.screenCapture.captureScrollingScreenGuided() }
+                }
+                .disabled(model.screenCapture.isBusy)
             }
 
             // Where Select All lives on the Mac. ⌘A itself is left to the system: whichever
@@ -223,10 +228,14 @@ struct AppWindow: View {
                         Task { await model.screenCapture.captureScrollingScreen() }
                     }
                     .disabled(model.screenCapture.isBusy)
+                    Button("Scrolling Screenshot (you scroll)…") {
+                        Task { await model.screenCapture.captureScrollingScreenGuided() }
+                    }
+                    .disabled(model.screenCapture.isBusy)
                 } label: {
                     Label("Screenshot", systemImage: "camera.viewfinder")
                 }
-                .help("A picture of the phone's screen, or a whole conversation from end to start")
+                .help("A picture of the phone's screen, a whole conversation, or one you scroll yourself")
 
                 Button {
                     model.showingDiagnostics = true
@@ -1319,7 +1328,7 @@ struct ScreenCaptureSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(capture.isScrolling ? "Scrolling Screenshot" : "Screenshot", systemImage: capture.isScrolling ? "arrow.up.and.down.and.arrow.left.and.right" : "camera.viewfinder")
+            Label(capture.isGuided ? "Guided Scrolling Screenshot" : (capture.isScrolling ? "Scrolling Screenshot" : "Screenshot"), systemImage: capture.isScrolling ? "arrow.up.and.down.and.arrow.left.and.right" : "camera.viewfinder")
                 .font(.headline)
 
             switch capture.phase {
@@ -1361,11 +1370,23 @@ struct ScreenCaptureSheet: View {
             preview
             Text(capture.isStopping
                  ? "Stopping. What's been captured so far is kept."
+                 : capture.isGuided
+                 ? "Scroll the chat upward yourself, at a reading pace. MacCopy only watches: nothing is tapped on the phone in this mode. It joins as you go and finishes when you've stopped for a moment."
                  : "Swiping back toward the start of what's on the screen. Leave the phone alone: it stops by itself when there's nothing older to show, and at once if anything else comes up on the screen.")
                 .foregroundStyle(.secondary)
-            Text("\(capture.swipes) swipe\(capture.swipes == 1 ? "" : "s") · \(capture.screens.formatted(.number.precision(.fractionLength(1)))) screen\(capture.screens < 2 ? "" : "s")")
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.secondary)
+            if let hint = capture.hint {
+                Label(hint, systemImage: "hand.draw")
+                    .foregroundStyle(.orange)
+            }
+            if capture.isGuided {
+                Text("\(capture.screens.formatted(.number.precision(.fractionLength(1)))) screen\(capture.screens < 2 ? "" : "s")")
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("\(capture.swipes) swipe\(capture.swipes == 1 ? "" : "s") · \(capture.screens.formatted(.number.precision(.fractionLength(1)))) screen\(capture.screens < 2 ? "" : "s")")
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

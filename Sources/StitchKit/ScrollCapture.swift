@@ -59,15 +59,27 @@ public enum ScrollCapture {
         /// to look alike. Only for screens that never stop changing, such as one with a video
         /// playing in it: normally two frames the same end the watch long before.
         public var settleSeconds: TimeInterval = 20
+        /// Guided mode only: how long the screen may sit still before the capture decides
+        /// the person has stopped scrolling and is done.
+        public var stillSeconds: TimeInterval = 2.5
 
         public init() {}
     }
 
     /// How far along a capture is. `preview` is the part of the picture still being worked on.
+    /// In guided mode, `hint` says what the person scrolling could do differently.
     public struct Progress: @unchecked Sendable {
         public let swipes: Int
         public let screens: Double
         public let preview: CGImage?
+        public let hint: String?
+
+        public init(swipes: Int, screens: Double, preview: CGImage?, hint: String? = nil) {
+            self.swipes = swipes
+            self.screens = screens
+            self.preview = preview
+            self.hint = hint
+        }
     }
 
     /// What a capture came to: the picture, oldest part first, and why it ended before the
@@ -144,6 +156,88 @@ public enum ScrollCapture {
         }
         return Capture(images: stitcher.finish(), ending: ending)
     }
+
+    /// The person scrolls; MacCopy only watches. Nothing is ever sent to the phone but the
+    /// screencap itself — no swipe, nothing tapped. Whoever is holding the phone scrolls
+    /// their chat upward as they would anyway, and the capture finishes when they have
+    /// scrolled somewhere and then left the screen alone for `stillSeconds`. Returns why
+    /// the capture ended early, as `run` does, with what was captured kept either way.
+    public static func watchOnly(
+        screen: any ScrollingScreen,
+        options: Options = Options(),
+        shouldStop: @Sendable () -> Bool = { false },
+        onProgress: @Sendable (Progress) -> Void = { _ in }
+    ) async throws -> Capture {
+        let started = Date()
+        let first = try await screen.capture()
+        if first.isBlank { throw StitchError.blank }
+        let stitcher = ScrollStitcher(width: first.width, height: first.height)
+        _ = stitcher.add(first)
+        let fixedParts = FixedParts(baseline: first)
+        let furthest = Furthest()
+        // While frames are refused, the screen is moving faster than the capture can follow.
+        // Said, not abandoned: the person can slow down, and scrolling back a little gives
+        // the stitcher its bearings again, which clears the hint. A long stretch of refusal
+        // without a single frame placed, though, is a conversation the capture can't join.
+        var refusedInARow = 0
+        var ending: CaptureEnding?
+        // The capture is over when the person has scrolled somewhere and then left the
+        // screen alone. Before any scrolling, stillness only means they are just looking,
+        // so it waits for the stop button or the limit instead.
+        var hasMoved = false
+        var lastChange = Date()
+        var previous: ScreenFrame?
+
+        while !shouldStop() {
+            if Date().timeIntervalSince(started) >= options.maxSeconds {
+                // Some screens never run out, however fast someone scrolls.
+                ending = .limitReached
+                break
+            }
+            let wasAt = stitcher.position
+            let frame = try await screen.capture()
+            if frame.isBlank { ending = .screenWentBlack; break }
+            if fixedParts.changed(in: frame, band: stitcher.bandTop..<stitcher.bandBottom) {
+                ending = .screenChanged
+                break
+            }
+            let outcome = stitcher.add(frame)
+            switch outcome {
+            case .rejected:
+                refusedInARow += 1
+                if refusedInARow >= Self.framesBeforeLostTrack { ending = .lostTrack }
+            case .placed, .advanced, .backward:
+                refusedInARow = 0
+            case .unchanged:
+                refusedInARow = 0
+            }
+            if stitcher.position != wasAt || !samePicture(previous ?? frame, frame, band: stitcher.bandTop..<stitcher.bandBottom) {
+                hasMoved = hasMoved || stitcher.position != wasAt
+                lastChange = Date()
+            }
+            previous = frame
+            let hint: String? = refusedInARow >= Self.framesBeforeHint ? Self.tooFastHint : nil
+            onProgress(Progress(swipes: 0, screens: furthest.atLeast(stitcher.screens), preview: stitcher.preview(maxHeight: 320), hint: hint))
+            if ending != nil { break }
+            if hasMoved, Date().timeIntervalSince(lastChange) >= options.stillSeconds {
+                // The person has stopped: whatever is on the screen is at rest.
+                stitcher.settle()
+                break
+            }
+        }
+        return Capture(images: stitcher.finish(), ending: ending)
+    }
+
+    // MARK: Guided mode
+
+    /// How many refused frames before the person scrolling is told they're going too fast.
+    private static let framesBeforeHint = 3
+    /// How many refused frames in a row before the capture gives up following: long enough
+    /// that scrolling back a little — which re-syncs the stitcher and clears the count —
+    /// has had its chance first.
+    private static let framesBeforeLostTrack = 20
+    /// What the progress says while frames are being refused.
+    public static let tooFastHint = "The screen is moving faster than the capture can follow. Scroll a little slower, or scroll back a little."
 
     /// The finger's path: down the middle of the screen, from a tenth of the way into the
     /// scrolling part to a third of the screen further down, dragging the content toward

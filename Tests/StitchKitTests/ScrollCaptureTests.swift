@@ -141,6 +141,80 @@ import Testing
         // It only ever grows.
         #expect(zip(seen, seen.dropFirst()).allSatisfy { $0.screens <= $1.screens + 0.0001 })
     }
+
+    // MARK: Guided mode — the person scrolls, MacCopy only watches
+
+    @Test func guidedModeJoinsWhatTheHandScrolledAndNeverSwipes() async throws {
+        let hand = HandOnChat(SimulatedChatScreen(SimulatedConversation(bubbles: 14)))
+        let chat = hand.screen.chat
+        var options = ScrollCapture.Options()
+        options.stillSeconds = 0.3
+        // The person scrolling: a pull at a time, waiting for the list to arrive before
+        // pulling again — the pace of a thumb reading, not a fling — all the way to the
+        // top of the list, where the last pull drags past the end and springs back, as it
+        // does for real.
+        let scroller = Task.detached {
+            while hand.screen.chat.offset > 0, !Task.isCancelled {
+                hand.handScroll(100)
+                await hand.waitForRest()
+            }
+        }
+
+        let capture = try await ScrollCapture.watchOnly(screen: hand, options: options)
+        scroller.cancel()
+
+        // It ended by itself once the hand stopped, and MacCopy never swiped: the hand did.
+        #expect(capture.ending == nil)
+        #expect(hand.macCopySwipeCount == 0)
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        #expect(picture.height > chat.bandHeight)
+        let match = check(picture, against: chat)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count), starting at \(match.startsAt)")
+    }
+
+    @Test func guidedModeWithNothingScrolledIsStoppedByThePerson() async throws {
+        let hand = HandOnChat(SimulatedChatScreen(SimulatedConversation(bubbles: 14)))
+
+        let capture = try await ScrollCapture.watchOnly(screen: hand, shouldStop: { true })
+
+        // One picture of the screen as it was: the person never scrolled, and said stop.
+        // Stillness before any scrolling doesn't end a guided capture by itself.
+        #expect(capture.ending == nil)
+        #expect(capture.images.count == 1)
+        #expect(hand.macCopySwipeCount == 0)
+    }
+
+    @Test func aHandScrollingTooFastIsHintedAndThenLost() async throws {
+        // A long list, so the fling has room to keep going without ever reaching an end,
+        // where the list would sit still long enough to look matched.
+        let hand = HandOnChat(SimulatedChatScreen(SimulatedConversation(bubbles: 200)))
+        var options = ScrollCapture.Options()
+        options.stillSeconds = 60
+        let reports = ProgressLog()
+        // Flinging: each pull retargets far past where the list can get between looks, so
+        // every frame is thousands of rows from the last — farther than any two frames
+        // could be matched across. The bounce turns around well clear of both ends, where
+        // the list would sit still long enough to look matched and clear the count.
+        let scroller = Task.detached {
+            var down = true
+            let margin = 2_600
+            while !Task.isCancelled {
+                hand.handScroll(down ? 4_000 : -4_000)
+                if hand.screen.chat.offset <= margin { down = false }
+                if hand.screen.chat.offset >= hand.screen.chat.newest - margin { down = true }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        let capture = try await ScrollCapture.watchOnly(screen: hand, options: options, onProgress: reports.add)
+        scroller.cancel()
+
+        #expect(capture.ending == .lostTrack)
+        // The person was told, before the capture gave up, that they were going too fast.
+        #expect(reports.entries.contains { $0.hint != nil })
+        #expect(hand.macCopySwipeCount == 0)
+    }
 }
 
 /// Gathers progress reports, from whatever thread they arrive on.
