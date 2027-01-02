@@ -115,8 +115,8 @@ import Testing
 
     @Test func contentGoingByTooFastIsReportedNotGuessedAt() async throws {
         let screen = SimulatedChatScreen()
-        // Four screens' worth per drag: more than any two frames could be matched across.
-        screen.distanceMultiplier = 4
+        // Six screens' worth per drag: more than any two frames could be matched across.
+        screen.distanceMultiplier = 6
 
         let capture = try await ScrollCapture.run(screen: screen)
 
@@ -127,8 +127,27 @@ import Testing
         try #require(capture.images.count == 1)
         let picture = try picture(from: capture.images)
         #expect(picture.height < screen.chat.content.height / 2)
-        let match = check(picture, against: screen.chat, covered: 16)
+        let match = check(picture, against: screen.chat, covered: 16, coveredEnd: 48)
         #expect(match.wrong.isEmpty)
+        #expect(match.startsAt + picture.height >= screen.chat.content.height - 16)
+    }
+
+    @Test func aHighFlingScreenIsCalibratedAndCapturedWithoutLosingTrack() async throws {
+        let screen = SimulatedChatScreen()
+        // Twice the normal scroll distance per drag (2.5x with fling): would overshoot
+        // `longestSafeStep` under a fixed drag, but per-session gain calibration scales
+        // subsequent drags down so the whole conversation is captured cleanly.
+        screen.distanceMultiplier = 2
+
+        let capture = try await ScrollCapture.run(screen: screen)
+
+        #expect(capture.ending == nil)
+        #expect(capture.hint == nil)
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        let match = check(picture, against: screen.chat, covered: 16)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count)")
+        #expect(match.startsAt >= 0 && match.startsAt < 16)
         #expect(match.startsAt + picture.height >= screen.chat.content.height - 16)
     }
 
