@@ -24,7 +24,7 @@ macOS doesn't speak MTP, the USB protocol Android uses for files, and Google's A
 
 **[Download MacCopy from the latest release →](https://github.com/dparksports/mac-copy/releases/latest)**
 
-Grab `MacCopy-…-macos-arm64.zip` (or `maccopy-cli-…-macos-arm64.zip` for the terminal tool), unzip it, and drag **MacCopy.app** into **Applications**. Builds are **Apple silicon (`arm64`)** for **macOS 14 or later**.
+Grab `MacCopy-…-macos-arm64.zip`, unzip it, and drag **MacCopy.app** into **Applications**. Builds are **Apple silicon (`arm64`)** for **macOS 14 or later**.
 
 Because MacCopy is open source and not signed with a paid Apple Developer certificate, macOS asks for one confirmation the first time you open it:
 
