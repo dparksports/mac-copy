@@ -244,6 +244,24 @@ import Testing
         #expect(match.startsAt + picture.height >= chat.content.height - 16)
     }
 
+    @Test func aHalfSheetWithSameBackgroundHeaderAndFooterIsNeverDismissedOrTapped() async throws {
+        let screen = HalfSheetHeaderFooterScreen()
+        let chat = screen.chat
+
+        let capture = try await ScrollCapture.run(screen: screen)
+
+        #expect(!screen.closed, "top header bar must not be touched or dragged")
+        #expect(!screen.openedComposer, "bottom composer bar must not be touched or tapped")
+        #expect(capture.ending == nil)
+        #expect(capture.hint == nil)
+        try #require(capture.images.count == 1)
+        let picture = try picture(from: capture.images)
+        let match = check(picture, against: chat, covered: 64)
+        #expect(match.wrong.isEmpty, "wrong rows \(match.wrong.prefix(12)) of \(match.wrong.count)")
+        #expect(match.startsAt < 16)
+        #expect(match.startsAt + picture.height >= chat.content.height - 16)
+    }
+
     // MARK: Guided mode — the person scrolls, MacCopy only watches
 
     @Test func guidedModeJoinsWhatTheHandScrolledAndNeverSwipes() async throws {

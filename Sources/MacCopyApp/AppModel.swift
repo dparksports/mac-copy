@@ -377,7 +377,7 @@ public final class AppModel {
         let info = Bundle.main.infoDictionary
         guard Bundle.main.bundleURL.pathExtension == "app",
               let number = info?["CFBundleShortVersionString"] as? String, !number.isEmpty else {
-            return "2027.01.01.10"
+            return "2027.01.01.11"
         }
         return number
     }()

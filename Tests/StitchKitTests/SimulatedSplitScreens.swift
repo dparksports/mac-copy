@@ -222,3 +222,100 @@ final class StillScreen: ScrollingScreen, @unchecked Sendable {
         swipes += 1
     }
 }
+
+/// A half-screen comments/chat bottom sheet whose top header and bottom composer bar share
+/// the exact same white background as the scrolling list (so `ScreenLayout` cannot split them
+/// by brightness alone). Touching the header closes the sheet; touching the footer opens the
+/// sending dialog.
+final class HalfSheetHeaderFooterScreen: ScrollingScreen, @unchecked Sendable {
+    let chat: SimulatedConversation
+    let sheetTop = 210
+    let listTop = 250
+    let listBottom = 466
+    let sheetBottom = 504
+    private let lock = NSLock()
+    private var scrolled = 0
+    private var scrolledTarget = 0
+    private var _closed = false
+    private var _openedComposer = false
+
+    init(_ chat: SimulatedConversation = SimulatedConversation(bubbles: 14)) {
+        self.chat = chat
+    }
+
+    var closed: Bool { lock.withLock { _closed } }
+    var openedComposer: Bool { lock.withLock { _openedComposer } }
+
+    func capture() async throws -> ScreenFrame {
+        lock.withLock {
+            if scrolled != scrolledTarget {
+                scrolled += (scrolledTarget - scrolled) / 2 + (scrolledTarget > scrolled ? 1 : -1)
+            }
+            return draw()
+        }
+    }
+
+    func swipe(x1: Int, y1: Int, x2: Int, y2: Int, millis: Int) async throws {
+        lock.withLock {
+            let drag = y2 - y1
+            if y1 >= sheetTop && y1 < listTop {
+                _closed = true
+                return
+            }
+            if y1 >= listBottom && y1 <= sheetBottom {
+                _openedComposer = true
+                return
+            }
+            guard !_closed, !_openedComposer, y1 >= listTop, y1 < listBottom, drag < 0 else { return }
+            let most = max(0, chat.content.height - (listBottom - listTop))
+            scrolledTarget = min(most, scrolledTarget - drag - (-drag) / 4)
+        }
+    }
+
+    private func draw() -> ScreenFrame {
+        let list = chat.content
+        let width = chat.width
+        let height = chat.screenHeight
+        return ScreenFrame.rendering(width: width, height: height) { context in
+            let w = CGFloat(width)
+            let h = CGFloat(height)
+            context.translateBy(x: 0, y: h)
+            context.scaleBy(x: 1, y: -1)
+
+            func fill(_ rect: CGRect, _ color: (UInt8, UInt8, UInt8)) {
+                context.setFillColor(red: Double(color.0) / 255, green: Double(color.1) / 255, blue: Double(color.2) / 255, alpha: 1)
+                context.fill(rect)
+            }
+
+            // Dark video area above the half-sheet.
+            fill(CGRect(x: 0, y: 0, width: w, height: CGFloat(sheetTop)), (0x18, 0x1A, 0x1E))
+
+            if _closed {
+                fill(CGRect(x: 0, y: CGFloat(sheetTop), width: w, height: h - CGFloat(sheetTop)), (0x18, 0x1A, 0x1E))
+                return
+            }
+
+            // Entire white bottom sheet: same background for header, list, and footer.
+            fill(CGRect(x: 0, y: CGFloat(sheetTop), width: w, height: CGFloat(sheetBottom - sheetTop)), (0xEE, 0xE8, 0xDF))
+
+            // Header bar (title + close button) on the same background.
+            fill(CGRect(x: 70, y: CGFloat(sheetTop + 16), width: 100, height: 10), (0x25, 0x28, 0x2E))
+            fill(CGRect(x: w - 28, y: CGFloat(sheetTop + 12), width: 16, height: 16), (0xD0, 0xCC, 0xC4))
+
+            // Scrollable list (inverted, newest at top).
+            let listH = CGFloat(listBottom - listTop)
+            context.saveGState()
+            context.clip(to: CGRect(x: 0, y: CGFloat(listTop), width: w, height: listH))
+            context.translateBy(x: 0, y: CGFloat(listTop) + listH)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(list.cgImage()!, in: CGRect(x: 0, y: listH - CGFloat(list.height - 1 - scrolled), width: w, height: CGFloat(list.height)))
+            context.restoreGState()
+
+            // Footer composer pill ("Add comment...") on the same background.
+            fill(CGRect(x: 12, y: CGFloat(listBottom + 8), width: w - 24, height: 22), (0xE0, 0xDC, 0xD4))
+
+            // Gesture strip at bottom.
+            fill(CGRect(x: 0, y: CGFloat(sheetBottom), width: w, height: h - CGFloat(sheetBottom)), (0xEE, 0xE8, 0xDF))
+        }
+    }
+}

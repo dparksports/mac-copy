@@ -247,13 +247,21 @@ public enum ScrollCapture {
             )
             if ending == nil && !shouldStop() {
                 if stitcher.position < 0 {
+                    let settled = try await screen.capture()
+                    if let trimmed = movingBand(between: first, and: settled, within: lowest.top..<lowest.bottom) {
+                        stitcher.adopt(trimmed)
+                    }
                     calibration.record(dragDistance: probeDistance, actualPixels: -stitcher.position)
                     moved = true
                 } else if stitcher.position > 0 {
+                    let settled = try await screen.capture()
+                    let measured = movingBand(between: first, and: settled, within: lowest.top..<lowest.bottom)
+                        ?? (stitcher.bandTop..<stitcher.bandBottom)
+                    stitcher.adopt(measured)
                     calibration.record(dragDistance: probeDistance, actualPixels: stitcher.position)
                     probedUpwardOffset = stitcher.position
-                    probedFrames = [first, try await screen.capture()]
-                    probedBand = stitcher.bandTop..<stitcher.bandBottom
+                    probedFrames = [first, settled]
+                    probedBand = measured
                     // We already measured the scrolling band from the upward nudge; try one
                     // downward bandDrag strictly inside it rather than probing other regions.
                     nextRegion = -1
@@ -521,39 +529,77 @@ public enum ScrollCapture {
         func dragDistance(longestSafeStep: Int, room: Int) -> Int {
             let targetDelta = Double(longestSafeStep) * 0.65
             let calibrated = Int((targetDelta / gain).rounded())
-            return max(40, min(calibrated, room))
+            // Stay above Android's touchSlop so a short calibrated drag never registers as a tap.
+            let minimum = min(room, 48)
+            return max(minimum, min(calibrated, room))
         }
     }
 
     /// The finger's path once the scrolling part is known: a calibrated drag down the
     /// scrolling band targeting ~65% of `longestSafeStep` using this session's measured
-    /// scroll gain, so high-fling phones stay inside the overlap window.
+    /// scroll gain, inset from both ends so sticky headers and bottom composer bars are
+    /// never touched.
     private static func bandDrag(for stitcher: ScrollStitcher, calibration: ScrollCalibration) -> (x: Int, start: Int, end: Int) {
-        let start = stitcher.bandTop + stitcher.bandHeight / 12
-        let room = stitcher.bandBottom - start - stitcher.bandHeight / 12
+        let inset = max(20, stitcher.bandHeight / 8)
+        let start = stitcher.bandTop + inset
+        let room = max(40, stitcher.bandBottom - start - inset)
         let distance = calibration.dragDistance(longestSafeStep: stitcher.longestSafeStep, room: room)
         return (stitcher.width / 2, start, start + distance)
     }
 
-    /// A gentle upward push inside the lowest region before any downward pull: safe for
-    /// half-opened chat sheets (never pulls them closed) while measuring whether the pane
-    /// scrolls, its band, and the pixel offset.
+    /// A gentle upward push inside the middle 60% safe zone of the lowest region before any
+    /// downward pull: avoids top close-headers and bottom composer bars on half-opened chat
+    /// sheets while measuring direction, scrolling band, and pixel offset.
     private static func upwardProbeDrag(width: Int, region: ScreenLayout.Region) -> (x: Int, start: Int, end: Int) {
-        let margin = max(12, region.height / 6)
-        let start = region.bottom - margin
-        let distance = max(36, min(region.height / 5, 80))
-        return (width / 2, start, max(region.top + margin, start - distance))
+        let inset = max(16, region.height / 5)
+        let safeTop = region.top + inset
+        let safeBottom = region.bottom - inset
+        let safeHeight = max(48, safeBottom - safeTop)
+        let distance = max(48, min(safeHeight / 2, 84))
+        return (width / 2, safeBottom, max(safeTop, safeBottom - distance))
     }
 
-    /// The finger's path while the scrolling part is still being guessed: low inside one of
-    /// the first frame's stretches, a short drag that ends well clear of its bottom. That's
-    /// where a thumb scrolls a chat — and a drag kept inside one pane is never cancelled at
-    /// a window's edge, the way a longer one through half a screen's windows would be.
+    /// The finger's path while the scrolling part is still being guessed: strictly inside the
+    /// middle 60% safe zone of one of the first frame's stretches, clear of same-background
+    /// sheet headers and bottom composer bars.
     private static func discoveryDrag(width: Int, region: ScreenLayout.Region) -> (x: Int, start: Int, end: Int) {
-        let margin = max(12, region.height / 6)
-        let end = region.bottom - margin
-        let distance = max(40, region.height / 4)
-        return (width / 2, end - distance, end)
+        let inset = max(16, region.height / 5)
+        let safeTop = region.top + inset
+        let safeBottom = region.bottom - inset
+        let safeHeight = max(48, safeBottom - safeTop)
+        let distance = max(48, min(safeHeight * 2 / 3, region.height / 4))
+        return (width / 2, max(safeTop, safeBottom - distance), safeBottom)
+    }
+
+    /// Estimates the exact scrolling rows within `region` by trimming unchanged top header
+    /// and bottom footer rows between two frames captured before and after a scroll.
+    private static func movingBand(between a: ScreenFrame, and b: ScreenFrame, within region: Range<Int>) -> Range<Int>? {
+        guard a.width == b.width, a.height == b.height else { return nil }
+        let top = max(0, region.lowerBound)
+        let bottom = min(a.height, region.upperBound)
+        guard bottom - top >= 64 else { return nil }
+
+        let sigA = Signature(a)
+        let sigB = Signature(b)
+        let cols = sigA.columns
+
+        func rowChanged(_ y: Int) -> Bool {
+            let base = y * cols
+            var diff = 0
+            for c in 0..<cols {
+                diff += abs(Int(sigA.values[base + c]) - Int(sigB.values[base + c]))
+            }
+            return diff > cols * 3
+        }
+
+        var firstChanged = top
+        while firstChanged < bottom && !rowChanged(firstChanged) { firstChanged += 1 }
+        var lastChanged = bottom - 1
+        while lastChanged > firstChanged && !rowChanged(lastChanged) { lastChanged -= 1 }
+
+        let span = lastChanged - firstChanged + 1
+        guard span >= max(64, (bottom - top) / 3) else { return nil }
+        return firstChanged..<(lastChanged + 1)
     }
 
     /// Captures until the screen has stopped moving, placing each frame as it comes. Returns
